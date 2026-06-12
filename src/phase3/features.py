@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import math
 from pathlib import Path
 
 import cv2
@@ -57,7 +58,9 @@ def extract_features(
             outputs = model(**inputs)
 
         hidden = outputs.last_hidden_state.cpu().numpy()  # (B, T, D)
-        vec = _pool_features(hidden, config.feature_mode)  # (B, D')
+        vec = _pool_features(
+            hidden, batch_images, config.feature_mode, config.mask_aware_pool
+        )  # (B, D')
 
         norms = np.linalg.norm(vec, axis=1, keepdims=True)
         norms = np.where(norms == 0, 1.0, norms)
@@ -121,21 +124,60 @@ def load_embeddings(config: Phase3Config) -> tuple[np.ndarray, list[str]]:
     return embeddings, sample_ids
 
 
-def _pool_features(hidden: np.ndarray, mode: str) -> np.ndarray:
+def _pool_features(
+    hidden: np.ndarray,
+    images: list[np.ndarray],
+    mode: str,
+    mask_aware: bool,
+) -> np.ndarray:
     """Pool DINOv2 hidden states according to mode.
 
     hidden: (B, T, D) — T = 1 CLS + N_patches
+    images: list of B RGB uint8 crops (background is exactly 0); used to
+            down-weight background patches when mask_aware is True.
     """
     cls = hidden[:, 0, :]           # (B, D)
     patches = hidden[:, 1:, :]      # (B, N_patches, D)
-    mean_patches = patches.mean(axis=1)  # (B, D)
 
     if mode == "cls":
         return cls
+
+    if mask_aware:
+        mean_patches = _masked_patch_mean(patches, images)
+    else:
+        mean_patches = patches.mean(axis=1)  # (B, D)
+
     if mode == "patches":
         return mean_patches
     # "both": concatenate and let PCA reduce later
     return np.concatenate([cls, mean_patches], axis=1)  # (B, 2D)
+
+
+def _masked_patch_mean(patches: np.ndarray, images: list[np.ndarray]) -> np.ndarray:
+    """Foreground-weighted mean of patch tokens.
+
+    For each image, the non-black mask is down-sampled to the DINOv2 patch grid
+    and used as per-patch weights, so zeroed background patches do not dilute the
+    pooled embedding. Falls back to a plain mean for fully-black crops or when the
+    patch count is not a perfect square (cannot infer the grid).
+    """
+    n_batch, n_patches, dim = patches.shape
+    grid = int(round(math.sqrt(n_patches)))
+    if grid * grid != n_patches:
+        return patches.mean(axis=1)
+
+    out = np.empty((n_batch, dim), dtype=patches.dtype)
+    for i in range(n_batch):
+        img = images[i]
+        fg = (img.max(axis=2) > 0).astype(np.float32)  # (H, W)
+        weights = cv2.resize(fg, (grid, grid), interpolation=cv2.INTER_AREA).reshape(-1)
+        total = float(weights.sum())
+        if total < 1e-6:
+            out[i] = patches[i].mean(axis=0)
+        else:
+            weights = weights / total
+            out[i] = (patches[i] * weights[:, None]).sum(axis=0)
+    return out
 
 
 def _resolve_device(device: str):

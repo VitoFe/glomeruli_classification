@@ -23,10 +23,9 @@ def run_clustering(
 ) -> dict:
     """Run KMeans and/or HDBSCAN, compute silhouette scores, write outputs.
 
-    Pre-processing pipeline (applied before any clustering algorithm):
-      1. Per-slide mean subtraction  (if config.batch_correct=True)
-      2. PCA reduction               (if config.pca_components > 0)
-      3. L2 re-normalisation
+    The supplied embeddings are expected to be already pre-processed
+    (see preprocess_embeddings). Both clustering and the 2D visualization must
+    consume the SAME pre-processed array so that plots match cluster labels.
 
     Returns a summary dict with per-method metrics.
     """
@@ -34,29 +33,17 @@ def run_clustering(
 
     meta_lookup = {r["sample_id"]: r for r in crops_index}
 
-    # Build per-sample slide IDs for batch correction
-    slide_ids = [meta_lookup.get(sid, {}).get("slide_id", "") for sid in sample_ids]
-
-    # Pre-process embeddings
-    proc_embeddings = _preprocess(
-        embeddings,
-        slide_ids=slide_ids,
-        batch_correct=config.batch_correct,
-        pca_components=config.pca_components,
-        random_state=config.random_state,
-    )
-
     results: dict = {}
     kmeans_labels: np.ndarray | None = None
     hdbscan_labels: np.ndarray | None = None
 
     if config.cluster_method in ("kmeans", "both"):
         kmeans_labels, results["kmeans"] = _run_kmeans(
-            proc_embeddings, config.n_clusters, config.random_state, silhouette_score
+            embeddings, config.n_clusters, config.random_state, silhouette_score
         )
 
     if config.cluster_method in ("hdbscan", "both"):
-        hdbscan_labels, results["hdbscan"] = _run_hdbscan(proc_embeddings, silhouette_score)
+        hdbscan_labels, results["hdbscan"] = _run_hdbscan(embeddings, silhouette_score)
 
     rows = _build_assignment_rows(sample_ids, meta_lookup, kmeans_labels, hdbscan_labels)
 
@@ -70,29 +57,41 @@ def run_clustering(
 
 
 # ---------------------------------------------------------------------------
-# Pre-processing
+# Pre-processing (shared by clustering AND dimensionality reduction)
 # ---------------------------------------------------------------------------
 
-def _preprocess(
+def preprocess_embeddings(
+    config: Phase3Config,
     embeddings: np.ndarray,
-    slide_ids: list[str],
-    batch_correct: bool,
-    pca_components: int,
-    random_state: int,
+    sample_ids: list[str],
+    crops_index: list[dict[str, str]],
 ) -> np.ndarray:
-    """Apply batch correction and/or PCA then re-normalise."""
-    X = embeddings.copy()
+    """Apply batch correction and/or (whitened) PCA, then L2 re-normalise.
 
-    if batch_correct:
+    Pipeline:
+      1. Per-slide mean subtraction  (if config.batch_correct)
+      2. PCA, optionally whitened     (if config.pca_components > 0)
+      3. L2 re-normalisation
+    """
+    meta_lookup = {r["sample_id"]: r for r in crops_index}
+    slide_ids = [meta_lookup.get(sid, {}).get("slide_id", "") for sid in sample_ids]
+
+    X = embeddings.astype(np.float32).copy()
+
+    if config.batch_correct:
         X = _subtract_slide_mean(X, slide_ids)
-        LOGGER.info("Applied per-slide mean subtraction")
+        LOGGER.info("Applied per-slide mean subtraction (%d slides)", len(set(slide_ids)))
 
-    if pca_components > 0:
-        n_components = min(pca_components, X.shape[0] - 1, X.shape[1])
-        X = _apply_pca(X, n_components, random_state)
-        LOGGER.info("Applied PCA: %d dims → %d components", embeddings.shape[1], n_components)
+    if config.pca_components > 0:
+        n_components = min(config.pca_components, X.shape[0] - 1, X.shape[1])
+        X = _apply_pca(X, n_components, config.random_state, config.pca_whiten)
+        LOGGER.info(
+            "Applied PCA: %d dims → %d components (whiten=%s)",
+            embeddings.shape[1],
+            n_components,
+            config.pca_whiten,
+        )
 
-    # Re-normalise after any transform
     norms = np.linalg.norm(X, axis=1, keepdims=True)
     norms = np.where(norms == 0, 1.0, norms)
     return (X / norms).astype(np.float32)
@@ -111,10 +110,12 @@ def _subtract_slide_mean(X: np.ndarray, slide_ids: list[str]) -> np.ndarray:
     return X
 
 
-def _apply_pca(X: np.ndarray, n_components: int, random_state: int) -> np.ndarray:
+def _apply_pca(
+    X: np.ndarray, n_components: int, random_state: int, whiten: bool
+) -> np.ndarray:
     from sklearn.decomposition import PCA
 
-    pca = PCA(n_components=n_components, random_state=random_state)
+    pca = PCA(n_components=n_components, random_state=random_state, whiten=whiten)
     return pca.fit_transform(X)
 
 

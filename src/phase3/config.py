@@ -28,9 +28,15 @@ class Phase3Config:
     #   "patches" — mean of spatial patch tokens (better texture sensitivity)
     #   "both"    — CLS + mean patches concatenated (1536-dim before PCA)
     feature_mode: str = "patches"
+    # When pooling patch tokens, weight each patch by its foreground (non-black)
+    # fraction so the zeroed background does not dilute the embedding.
+    mask_aware_pool: bool = True
     # PCA components applied to embeddings before clustering (0 = disabled).
     # Reducing from 768-D to ~64 PCs dramatically improves KMeans quality.
     pca_components: int = 64
+    # Whiten PCA output (unit-variance, decorrelated axes) so KMeans's spherical
+    # cluster assumption holds. Strongly recommended.
+    pca_whiten: bool = True
     # Subtract per-slide mean from each embedding before clustering to remove
     # slide-level staining/batch drift and expose morphological variation.
     batch_correct: bool = True
@@ -51,7 +57,9 @@ class Phase3Config:
             batch_size=args.batch_size,
             dry_run=args.dry_run,
             feature_mode=args.feature_mode,
+            mask_aware_pool=args.mask_aware_pool,
             pca_components=args.pca_components,
+            pca_whiten=args.pca_whiten,
             batch_correct=args.batch_correct,
         )
 

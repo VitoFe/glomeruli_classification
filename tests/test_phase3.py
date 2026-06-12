@@ -129,7 +129,9 @@ class TestPhase3Config:
         assert config.batch_size == 32
         assert config.dry_run is False
         assert config.feature_mode == "patches"
+        assert config.mask_aware_pool is True
         assert config.pca_components == 64
+        assert config.pca_whiten is True
         assert config.batch_correct is True
 
     def test_validate_passes_for_valid_config(self, tmp_path):
@@ -221,7 +223,9 @@ class TestPhase3Config:
             batch_size=8,
             dry_run=True,
             feature_mode="cls",
+            mask_aware_pool=False,
             pca_components=32,
+            pca_whiten=False,
             batch_correct=False,
         )
         config = Phase3Config.from_namespace(ns)
@@ -232,7 +236,9 @@ class TestPhase3Config:
         assert config.dry_run is True
         assert config.batch_size == 8
         assert config.feature_mode == "cls"
+        assert config.mask_aware_pool is False
         assert config.pca_components == 32
+        assert config.pca_whiten is False
         assert config.batch_correct is False
 
 
@@ -409,6 +415,100 @@ class TestRunClustering:
 
 
 # ---------------------------------------------------------------------------
+# TestPreprocessEmbeddings
+# ---------------------------------------------------------------------------
+
+
+class TestPreprocessEmbeddings:
+    def test_pca_reduces_dimensionality(self, tmp_path):
+        from src.phase3.cluster import preprocess_embeddings
+
+        phase1_dir = _make_phase1_fixture(tmp_path)
+        config = _make_config(phase1_dir, tmp_path / "p3", pca_components=8)
+
+        n = 40
+        embeddings = _make_fake_embeddings(n, dim=128)
+        sample_ids = [f"s{i}" for i in range(n)]
+        crops_index = [
+            {"sample_id": s, "slide_id": f"sl{i % 3}", "split": "train"}
+            for i, s in enumerate(sample_ids)
+        ]
+
+        proc = preprocess_embeddings(config, embeddings, sample_ids, crops_index)
+        assert proc.shape == (n, 8)
+        assert np.all(np.isfinite(proc))
+
+    def test_batch_correction_centers_each_slide(self, tmp_path):
+        from src.phase3.cluster import _subtract_slide_mean
+
+        X = np.array(
+            [[10.0, 10.0], [12.0, 14.0], [0.0, 0.0], [2.0, 4.0]], dtype=np.float32
+        )
+        slide_ids = ["A", "A", "B", "B"]
+        corrected = _subtract_slide_mean(X, slide_ids)
+        # Each slide's corrected rows should sum to ~0 per dimension
+        assert np.allclose(corrected[:2].mean(axis=0), 0.0)
+        assert np.allclose(corrected[2:].mean(axis=0), 0.0)
+
+    def test_pca_disabled_keeps_original_dim(self, tmp_path):
+        from src.phase3.cluster import preprocess_embeddings
+
+        phase1_dir = _make_phase1_fixture(tmp_path)
+        config = _make_config(
+            phase1_dir, tmp_path / "p3", pca_components=0, batch_correct=False
+        )
+
+        n = 10
+        embeddings = _make_fake_embeddings(n, dim=32)
+        sample_ids = [f"s{i}" for i in range(n)]
+        crops_index = [{"sample_id": s, "slide_id": "sl", "split": "train"} for s in sample_ids]
+
+        proc = preprocess_embeddings(config, embeddings, sample_ids, crops_index)
+        assert proc.shape == (n, 32)
+
+
+# ---------------------------------------------------------------------------
+# TestMaskedPatchMean
+# ---------------------------------------------------------------------------
+
+
+class TestMaskedPatchMean:
+    def test_background_patches_are_down_weighted(self):
+        from src.phase3.features import _masked_patch_mean
+
+        # 4-token grid (2x2). Patches: tokens 0,1 foreground; 2,3 background.
+        patches = np.array(
+            [[[1.0, 1.0], [1.0, 1.0], [9.0, 9.0], [9.0, 9.0]]], dtype=np.float32
+        )  # (1, 4, 2)
+
+        # Image whose top half is foreground (non-zero) and bottom half black.
+        img = np.zeros((8, 8, 3), dtype=np.uint8)
+        img[:4, :, :] = 200  # top two grid rows → foreground
+
+        out = _masked_patch_mean(patches, [img])
+        # Foreground tokens are 0,1 (value 1.0); result should be near [1,1], not [5,5]
+        assert np.allclose(out[0], [1.0, 1.0], atol=1e-3)
+
+    def test_fully_black_falls_back_to_plain_mean(self):
+        from src.phase3.features import _masked_patch_mean
+
+        patches = np.array(
+            [[[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [4.0, 4.0]]], dtype=np.float32
+        )
+        img = np.zeros((8, 8, 3), dtype=np.uint8)  # all black
+        out = _masked_patch_mean(patches, [img])
+        assert np.allclose(out[0], patches[0].mean(axis=0))
+
+    def test_non_square_patch_count_uses_plain_mean(self):
+        from src.phase3.features import _masked_patch_mean
+
+        patches = np.random.rand(1, 5, 2).astype(np.float32)  # 5 is not a perfect square
+        img = np.full((8, 8, 3), 100, dtype=np.uint8)
+        out = _masked_patch_mean(patches, [img])
+        assert np.allclose(out[0], patches[0].mean(axis=0))
+
+
+# ---------------------------------------------------------------------------
 # TestRunReduction
 # ---------------------------------------------------------------------------
 
@@ -497,7 +597,9 @@ class TestBuildArgParser:
         assert args.batch_size == 32
         assert args.dry_run is False
         assert args.feature_mode == "patches"
+        assert args.mask_aware_pool is True
         assert args.pca_components == 64
+        assert args.pca_whiten is True
         assert args.batch_correct is True
 
     def test_parser_dry_run_flag(self, tmp_path):

@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 
-from .cluster import run_clustering
+from .cluster import preprocess_embeddings, run_clustering
 from .config import Phase3Config
 from .crops import build_crops
 from .features import extract_features
@@ -29,11 +29,14 @@ def run_phase3(config: Phase3Config) -> dict:
     LOGGER.info("Phase 3 — extracting DINOv2 features (%d crops)", len(crops_index))
     embeddings, sample_ids = extract_features(config, crops_index)
 
+    LOGGER.info("Phase 3 — pre-processing embeddings (batch correction + PCA)")
+    proc_embeddings = preprocess_embeddings(config, embeddings, sample_ids, crops_index)
+
     LOGGER.info("Phase 3 — clustering")
-    cluster_results = run_clustering(config, embeddings, sample_ids, crops_index)
+    cluster_results = run_clustering(config, proc_embeddings, sample_ids, crops_index)
 
     LOGGER.info("Phase 3 — dimensionality reduction")
-    run_reduction(config, embeddings, sample_ids)
+    run_reduction(config, proc_embeddings, sample_ids)
 
     LOGGER.info("Phase 3 — visualization")
     run_visualization(config)
@@ -45,6 +48,7 @@ def run_phase3(config: Phase3Config) -> dict:
         "reducer": config.reducer,
         "model_name": config.model_name,
         "embedding_dim": int(embeddings.shape[1]) if embeddings.ndim == 2 else -1,
+        "clustering_dim": int(proc_embeddings.shape[1]) if proc_embeddings.ndim == 2 else -1,
         "cluster_results": cluster_results,
         "config": {
             "phase1_dir": str(config.phase1_dir),
@@ -55,7 +59,9 @@ def run_phase3(config: Phase3Config) -> dict:
             "batch_size": config.batch_size,
             "device": config.device,
             "feature_mode": config.feature_mode,
+            "mask_aware_pool": config.mask_aware_pool,
             "pca_components": config.pca_components,
+            "pca_whiten": config.pca_whiten,
             "batch_correct": config.batch_correct,
         },
     }
@@ -151,6 +157,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--no-mask-aware-pool",
+        dest="mask_aware_pool",
+        action="store_false",
+        help=(
+            "Disable foreground-weighted patch pooling. By default, background "
+            "(black) patches are down-weighted so they do not dilute embeddings."
+        ),
+    )
+    parser.add_argument(
         "--pca-components",
         type=int,
         default=64,
@@ -160,12 +175,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--no-pca-whiten",
+        dest="pca_whiten",
+        action="store_false",
+        help="Disable PCA whitening (whitening is ON by default and helps KMeans)",
+    )
+    parser.add_argument(
         "--no-batch-correct",
         dest="batch_correct",
         action="store_false",
         help="Disable per-slide mean subtraction (batch correction is ON by default)",
     )
-    parser.set_defaults(batch_correct=True)
+    parser.set_defaults(mask_aware_pool=True, pca_whiten=True, batch_correct=True)
     return parser
 
 
