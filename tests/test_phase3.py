@@ -90,6 +90,10 @@ def _make_config(phase1_dir: Path, output_dir: Path, **kwargs):
         cluster_method="kmeans",
         reducer="tsne",
         batch_size=4,
+        # Disable UMAP-for-HDBSCAN in unit tests (synthetic data is too small)
+        hdbscan_umap_components=0,
+        batch_correct=False,
+        pca_components=0,
     )
     defaults.update(kwargs)
     return Phase3Config(
@@ -133,6 +137,7 @@ class TestPhase3Config:
         assert config.pca_components == 64
         assert config.pca_whiten is False
         assert config.batch_correct is True
+        assert config.hdbscan_umap_components == 15
 
     def test_validate_passes_for_valid_config(self, tmp_path):
         from src.phase3.config import Phase3Config
@@ -227,6 +232,7 @@ class TestPhase3Config:
             pca_components=32,
             pca_whiten=False,
             batch_correct=False,
+            hdbscan_umap_components=0,
         )
         config = Phase3Config.from_namespace(ns)
         assert config.phase1_dir == phase1_dir
@@ -240,6 +246,7 @@ class TestPhase3Config:
         assert config.pca_components == 32
         assert config.pca_whiten is False
         assert config.batch_correct is False
+        assert config.hdbscan_umap_components == 0
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +608,7 @@ class TestBuildArgParser:
         assert args.pca_components == 64
         assert args.pca_whiten is False
         assert args.batch_correct is True
+        assert args.hdbscan_umap_components == 15
 
     def test_parser_dry_run_flag(self, tmp_path):
         from src.phase3.pipeline import build_arg_parser

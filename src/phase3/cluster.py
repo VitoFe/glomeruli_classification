@@ -20,12 +20,16 @@ def run_clustering(
     embeddings: np.ndarray,
     sample_ids: list[str],
     crops_index: list[dict[str, str]],
+    hdbscan_coords: np.ndarray | None = None,
 ) -> dict:
     """Run KMeans and/or HDBSCAN, compute silhouette scores, write outputs.
 
-    The supplied embeddings are expected to be already pre-processed
-    (see preprocess_embeddings). Both clustering and the 2D visualization must
-    consume the SAME pre-processed array so that plots match cluster labels.
+    Args:
+        embeddings:      Pre-processed embeddings (PCA space). Used by KMeans.
+        hdbscan_coords:  Optional low-dimensional UMAP embedding to use for
+                         HDBSCAN instead of the high-dimensional PCA space.
+                         Passing UMAP coords eliminates the concentration-of-
+                         measure effect that causes excessive noise labels.
 
     Returns a summary dict with per-method metrics.
     """
@@ -43,7 +47,9 @@ def run_clustering(
         )
 
     if config.cluster_method in ("hdbscan", "both"):
-        hdbscan_labels, results["hdbscan"] = _run_hdbscan(embeddings, silhouette_score)
+        # Use low-dim UMAP coords when available; fall back to PCA embeddings.
+        hdb_input = hdbscan_coords if hdbscan_coords is not None else embeddings
+        hdbscan_labels, results["hdbscan"] = _run_hdbscan(hdb_input, silhouette_score)
 
     rows = _build_assignment_rows(sample_ids, meta_lookup, kmeans_labels, hdbscan_labels)
 
@@ -159,9 +165,18 @@ def _run_kmeans(
 def _run_hdbscan(embeddings: np.ndarray, silhouette_score) -> tuple[np.ndarray, dict]:
     from sklearn.cluster import HDBSCAN
 
-    LOGGER.info("Running HDBSCAN")
-    # min_cluster_size=10 is more appropriate for datasets of ~500-1000 samples
-    hdb = HDBSCAN(min_cluster_size=10, min_samples=5)
+    n = len(embeddings)
+    # Scale min_cluster_size to ~3% of the dataset (min 5, max 30).
+    # In the low-dimensional UMAP space this gives well-populated clusters
+    # without being so large that meaningful groups get absorbed.
+    min_cs = max(5, min(30, n // 33))
+    LOGGER.info(
+        "Running HDBSCAN on %d-D input (n=%d, min_cluster_size=%d)",
+        embeddings.shape[1],
+        n,
+        min_cs,
+    )
+    hdb = HDBSCAN(min_cluster_size=min_cs, min_samples=1, cluster_selection_epsilon=0.0)
     labels = hdb.fit_predict(embeddings)
 
     n_found = len(set(labels.tolist()) - {-1})

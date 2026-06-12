@@ -41,6 +41,11 @@ class Phase3Config:
     # Subtract per-slide mean from each embedding before clustering to remove
     # slide-level staining/batch drift and expose morphological variation.
     batch_correct: bool = True
+    # UMAP dimensions used as input to HDBSCAN. Running HDBSCAN directly on
+    # high-dimensional PCA space causes extreme noise (curse of dimensionality).
+    # UMAP first collapses the manifold to a lower-dimensional space where local
+    # density differences are meaningful. 0 = skip (HDBSCAN uses PCA embeddings).
+    hdbscan_umap_components: int = 15
 
     @classmethod
     def from_namespace(cls, args: Namespace) -> Phase3Config:
@@ -62,6 +67,7 @@ class Phase3Config:
             pca_components=args.pca_components,
             pca_whiten=args.pca_whiten,
             batch_correct=args.batch_correct,
+            hdbscan_umap_components=args.hdbscan_umap_components,
         )
 
     def validate(self) -> None:
@@ -97,3 +103,6 @@ class Phase3Config:
 
         if self.pca_components < 0:
             raise ValueError("pca_components must be >= 0 (0 = disabled)")
+
+        if self.hdbscan_umap_components < 0:
+            raise ValueError("hdbscan_umap_components must be >= 0 (0 = disabled)")

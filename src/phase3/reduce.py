@@ -41,18 +41,29 @@ def run_reduction(
     return projections
 
 
-def _run_umap(embeddings: np.ndarray, random_state: int) -> np.ndarray | None:
-    LOGGER.info("Running UMAP 2D projection on %d samples", len(embeddings))
+def run_umap(
+    embeddings: np.ndarray,
+    random_state: int,
+    n_components: int = 2,
+) -> np.ndarray | None:
+    """Run UMAP to `n_components` dimensions. Returns None if umap is unavailable."""
+    LOGGER.info(
+        "Running UMAP %d-D projection on %d samples", n_components, len(embeddings)
+    )
     try:
         import umap as umap_module
 
-        reducer = umap_module.UMAP(n_components=2, random_state=random_state)
+        reducer = umap_module.UMAP(n_components=n_components, random_state=random_state)
         coords = reducer.fit_transform(embeddings)
         LOGGER.info("UMAP done, shape=%s", coords.shape)
         return coords
     except Exception as exc:
         LOGGER.warning("UMAP failed: %s", exc)
         return None
+
+
+def _run_umap(embeddings: np.ndarray, random_state: int) -> np.ndarray | None:
+    return run_umap(embeddings, random_state, n_components=2)
 
 
 def _run_tsne(

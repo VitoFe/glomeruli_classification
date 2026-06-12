@@ -5,11 +5,13 @@ import json
 import logging
 from pathlib import Path
 
+import numpy as np
+
 from .cluster import preprocess_embeddings, run_clustering
 from .config import Phase3Config
 from .crops import build_crops
 from .features import extract_features
-from .reduce import run_reduction
+from .reduce import run_reduction, run_umap
 from .visualize import run_visualization
 
 LOGGER = logging.getLogger("phase3")
@@ -32,10 +34,24 @@ def run_phase3(config: Phase3Config) -> dict:
     LOGGER.info("Phase 3 — pre-processing embeddings (batch correction + PCA)")
     proc_embeddings = preprocess_embeddings(config, embeddings, sample_ids, crops_index)
 
-    LOGGER.info("Phase 3 — clustering")
-    cluster_results = run_clustering(config, proc_embeddings, sample_ids, crops_index)
+    # Compute UMAP → N-D for HDBSCAN (avoids concentration-of-measure in PCA space)
+    hdbscan_coords: np.ndarray | None = None
+    if config.hdbscan_umap_components > 0 and config.cluster_method in ("hdbscan", "both"):
+        LOGGER.info(
+            "Phase 3 — UMAP %d-D projection for HDBSCAN", config.hdbscan_umap_components
+        )
+        hdbscan_coords = run_umap(
+            proc_embeddings, config.random_state, config.hdbscan_umap_components
+        )
+        if hdbscan_coords is None:
+            LOGGER.warning("UMAP for HDBSCAN failed — falling back to PCA embeddings")
 
-    LOGGER.info("Phase 3 — dimensionality reduction")
+    LOGGER.info("Phase 3 — clustering")
+    cluster_results = run_clustering(
+        config, proc_embeddings, sample_ids, crops_index, hdbscan_coords=hdbscan_coords
+    )
+
+    LOGGER.info("Phase 3 — dimensionality reduction (2D visualization)")
     run_reduction(config, proc_embeddings, sample_ids)
 
     LOGGER.info("Phase 3 — visualization")
@@ -63,6 +79,7 @@ def run_phase3(config: Phase3Config) -> dict:
             "pca_components": config.pca_components,
             "pca_whiten": config.pca_whiten,
             "batch_correct": config.batch_correct,
+            "hdbscan_umap_components": config.hdbscan_umap_components,
         },
     }
 
@@ -188,6 +205,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="batch_correct",
         action="store_false",
         help="Disable per-slide mean subtraction (batch correction is ON by default)",
+    )
+    parser.add_argument(
+        "--hdbscan-umap-components",
+        type=int,
+        default=15,
+        help=(
+            "UMAP dimensions used as input to HDBSCAN (default 15). "
+            "Running HDBSCAN directly on high-D PCA space causes excessive noise "
+            "due to the curse of dimensionality. Set to 0 to disable."
+        ),
     )
     parser.set_defaults(mask_aware_pool=True, pca_whiten=False, batch_correct=True)
     return parser
