@@ -54,6 +54,9 @@ def run_phase3(config: Phase3Config) -> dict:
             "random_state": config.random_state,
             "batch_size": config.batch_size,
             "device": config.device,
+            "feature_mode": config.feature_mode,
+            "pca_components": config.pca_components,
+            "batch_correct": config.batch_correct,
         },
     }
 
@@ -137,6 +140,32 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Process only 16 samples (smoke test)",
     )
+    parser.add_argument(
+        "--feature-mode",
+        default="patches",
+        choices=["cls", "patches", "both"],
+        help=(
+            "DINOv2 pooling strategy: 'cls' (CLS token), "
+            "'patches' (mean of spatial tokens), "
+            "'both' (CLS + mean patches concatenated)"
+        ),
+    )
+    parser.add_argument(
+        "--pca-components",
+        type=int,
+        default=64,
+        help=(
+            "Reduce embeddings to this many PCA components before clustering "
+            "(0 = disabled). Improves KMeans quality on high-dimensional data."
+        ),
+    )
+    parser.add_argument(
+        "--no-batch-correct",
+        dest="batch_correct",
+        action="store_false",
+        help="Disable per-slide mean subtraction (batch correction is ON by default)",
+    )
+    parser.set_defaults(batch_correct=True)
     return parser
 
 

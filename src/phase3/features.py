@@ -16,17 +16,22 @@ def extract_features(
     config: Phase3Config,
     crops_index: list[dict[str, str]],
 ) -> tuple[np.ndarray, list[str]]:
-    """Extract DINOv2 CLS embeddings for every crop.
+    """Extract DINOv2 embeddings for every crop.
+
+    The embedding strategy is controlled by config.feature_mode:
+      "cls"     — CLS token only (row 0 of last_hidden_state)
+      "patches" — mean of spatial patch tokens (rows 1:)
+      "both"    — L2-normalised concat of CLS + mean patches
 
     Returns:
-        embeddings: float32 array of shape (N, 768), L2-normalised.
+        embeddings: float32 array of shape (N, D), L2-normalised.
         sample_ids: list of sample_id strings in row-matching order.
     """
     import torch
     from transformers import AutoImageProcessor, AutoModel
 
     device = _resolve_device(config.device)
-    LOGGER.info("Loading %s on %s", config.model_name, device)
+    LOGGER.info("Loading %s on %s (feature_mode=%s)", config.model_name, device, config.feature_mode)
 
     processor = AutoImageProcessor.from_pretrained(config.model_name)
     model = AutoModel.from_pretrained(config.model_name)
@@ -37,10 +42,12 @@ def extract_features(
     features_dir.mkdir(parents=True, exist_ok=True)
 
     sample_ids: list[str] = []
+    slide_ids: list[str] = []
     embeddings_list: list[np.ndarray] = []
 
     batch_images: list[np.ndarray] = []
     batch_ids: list[str] = []
+    batch_slides: list[str] = []
 
     def _flush() -> None:
         if not batch_images:
@@ -48,13 +55,18 @@ def extract_features(
         inputs = processor(images=batch_images, return_tensors="pt").to(device)
         with torch.no_grad():
             outputs = model(**inputs)
-        cls = outputs.last_hidden_state[:, 0, :].cpu().numpy()  # (B, 768)
-        norms = np.linalg.norm(cls, axis=1, keepdims=True)
+
+        hidden = outputs.last_hidden_state.cpu().numpy()  # (B, T, D)
+        vec = _pool_features(hidden, config.feature_mode)  # (B, D')
+
+        norms = np.linalg.norm(vec, axis=1, keepdims=True)
         norms = np.where(norms == 0, 1.0, norms)
-        embeddings_list.append(cls / norms)
+        embeddings_list.append((vec / norms).astype(np.float32))
         sample_ids.extend(batch_ids)
+        slide_ids.extend(batch_slides)
         batch_images.clear()
         batch_ids.clear()
+        batch_slides.clear()
 
     LOGGER.info("Extracting features for %d crops", len(crops_index))
     for row in crops_index:
@@ -65,6 +77,7 @@ def extract_features(
             continue
         batch_images.append(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
         batch_ids.append(row["sample_id"])
+        batch_slides.append(row.get("slide_id", ""))
         if len(batch_images) >= config.batch_size:
             _flush()
 
@@ -81,7 +94,10 @@ def extract_features(
     LOGGER.info("Saved embeddings to %s", emb_path)
 
     index_path = features_dir / "feature_index.csv"
-    _write_csv([{"sample_id": sid} for sid in sample_ids], index_path)
+    _write_csv(
+        [{"sample_id": sid, "slide_id": slid} for sid, slid in zip(sample_ids, slide_ids)],
+        index_path,
+    )
     LOGGER.info("Saved feature_index.csv to %s", index_path)
 
     return embeddings, sample_ids
@@ -103,6 +119,23 @@ def load_embeddings(config: Phase3Config) -> tuple[np.ndarray, list[str]]:
         sample_ids = [row["sample_id"] for row in csv.DictReader(fh)]
 
     return embeddings, sample_ids
+
+
+def _pool_features(hidden: np.ndarray, mode: str) -> np.ndarray:
+    """Pool DINOv2 hidden states according to mode.
+
+    hidden: (B, T, D) — T = 1 CLS + N_patches
+    """
+    cls = hidden[:, 0, :]           # (B, D)
+    patches = hidden[:, 1:, :]      # (B, N_patches, D)
+    mean_patches = patches.mean(axis=1)  # (B, D)
+
+    if mode == "cls":
+        return cls
+    if mode == "patches":
+        return mean_patches
+    # "both": concatenate and let PCA reduce later
+    return np.concatenate([cls, mean_patches], axis=1)  # (B, 2D)
 
 
 def _resolve_device(device: str):

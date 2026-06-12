@@ -23,11 +23,28 @@ def run_clustering(
 ) -> dict:
     """Run KMeans and/or HDBSCAN, compute silhouette scores, write outputs.
 
+    Pre-processing pipeline (applied before any clustering algorithm):
+      1. Per-slide mean subtraction  (if config.batch_correct=True)
+      2. PCA reduction               (if config.pca_components > 0)
+      3. L2 re-normalisation
+
     Returns a summary dict with per-method metrics.
     """
     from sklearn.metrics import silhouette_score
 
     meta_lookup = {r["sample_id"]: r for r in crops_index}
+
+    # Build per-sample slide IDs for batch correction
+    slide_ids = [meta_lookup.get(sid, {}).get("slide_id", "") for sid in sample_ids]
+
+    # Pre-process embeddings
+    proc_embeddings = _preprocess(
+        embeddings,
+        slide_ids=slide_ids,
+        batch_correct=config.batch_correct,
+        pca_components=config.pca_components,
+        random_state=config.random_state,
+    )
 
     results: dict = {}
     kmeans_labels: np.ndarray | None = None
@@ -35,13 +52,11 @@ def run_clustering(
 
     if config.cluster_method in ("kmeans", "both"):
         kmeans_labels, results["kmeans"] = _run_kmeans(
-            embeddings, config.n_clusters, config.random_state, silhouette_score
+            proc_embeddings, config.n_clusters, config.random_state, silhouette_score
         )
 
     if config.cluster_method in ("hdbscan", "both"):
-        hdbscan_labels, results["hdbscan"] = _run_hdbscan(
-            embeddings, silhouette_score
-        )
+        hdbscan_labels, results["hdbscan"] = _run_hdbscan(proc_embeddings, silhouette_score)
 
     rows = _build_assignment_rows(sample_ids, meta_lookup, kmeans_labels, hdbscan_labels)
 
@@ -53,6 +68,59 @@ def run_clustering(
 
     return results
 
+
+# ---------------------------------------------------------------------------
+# Pre-processing
+# ---------------------------------------------------------------------------
+
+def _preprocess(
+    embeddings: np.ndarray,
+    slide_ids: list[str],
+    batch_correct: bool,
+    pca_components: int,
+    random_state: int,
+) -> np.ndarray:
+    """Apply batch correction and/or PCA then re-normalise."""
+    X = embeddings.copy()
+
+    if batch_correct:
+        X = _subtract_slide_mean(X, slide_ids)
+        LOGGER.info("Applied per-slide mean subtraction")
+
+    if pca_components > 0:
+        n_components = min(pca_components, X.shape[0] - 1, X.shape[1])
+        X = _apply_pca(X, n_components, random_state)
+        LOGGER.info("Applied PCA: %d dims → %d components", embeddings.shape[1], n_components)
+
+    # Re-normalise after any transform
+    norms = np.linalg.norm(X, axis=1, keepdims=True)
+    norms = np.where(norms == 0, 1.0, norms)
+    return (X / norms).astype(np.float32)
+
+
+def _subtract_slide_mean(X: np.ndarray, slide_ids: list[str]) -> np.ndarray:
+    """Subtract per-slide centroid from each sample's embedding."""
+    X = X.copy()
+    unique_slides = set(slide_ids)
+    for slide in unique_slides:
+        idx = [i for i, s in enumerate(slide_ids) if s == slide]
+        if not idx:
+            continue
+        mean_vec = X[idx].mean(axis=0)
+        X[idx] -= mean_vec
+    return X
+
+
+def _apply_pca(X: np.ndarray, n_components: int, random_state: int) -> np.ndarray:
+    from sklearn.decomposition import PCA
+
+    pca = PCA(n_components=n_components, random_state=random_state)
+    return pca.fit_transform(X)
+
+
+# ---------------------------------------------------------------------------
+# Clustering algorithms
+# ---------------------------------------------------------------------------
 
 def _run_kmeans(
     embeddings: np.ndarray,
@@ -91,7 +159,8 @@ def _run_hdbscan(embeddings: np.ndarray, silhouette_score) -> tuple[np.ndarray, 
     from sklearn.cluster import HDBSCAN
 
     LOGGER.info("Running HDBSCAN")
-    hdb = HDBSCAN(min_cluster_size=5, min_samples=3)
+    # min_cluster_size=10 is more appropriate for datasets of ~500-1000 samples
+    hdb = HDBSCAN(min_cluster_size=10, min_samples=5)
     labels = hdb.fit_predict(embeddings)
 
     n_found = len(set(labels.tolist()) - {-1})
@@ -113,6 +182,10 @@ def _run_hdbscan(embeddings: np.ndarray, silhouette_score) -> tuple[np.ndarray, 
     }
     return labels, summary
 
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 def _safe_silhouette(
     embeddings: np.ndarray,

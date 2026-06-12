@@ -6,6 +6,7 @@ from pathlib import Path
 
 _VALID_CLUSTER_METHODS = frozenset({"kmeans", "hdbscan", "both"})
 _VALID_REDUCERS = frozenset({"umap", "tsne", "both"})
+_VALID_FEATURE_MODES = frozenset({"cls", "patches", "both"})
 
 
 @dataclass(slots=True)
@@ -22,6 +23,17 @@ class Phase3Config:
     random_state: int = 42
     batch_size: int = 32
     dry_run: bool = False
+    # Feature extraction mode:
+    #   "cls"     — CLS token only (original behaviour)
+    #   "patches" — mean of spatial patch tokens (better texture sensitivity)
+    #   "both"    — CLS + mean patches concatenated (1536-dim before PCA)
+    feature_mode: str = "patches"
+    # PCA components applied to embeddings before clustering (0 = disabled).
+    # Reducing from 768-D to ~64 PCs dramatically improves KMeans quality.
+    pca_components: int = 64
+    # Subtract per-slide mean from each embedding before clustering to remove
+    # slide-level staining/batch drift and expose morphological variation.
+    batch_correct: bool = True
 
     @classmethod
     def from_namespace(cls, args: Namespace) -> Phase3Config:
@@ -38,6 +50,9 @@ class Phase3Config:
             random_state=args.random_state,
             batch_size=args.batch_size,
             dry_run=args.dry_run,
+            feature_mode=args.feature_mode,
+            pca_components=args.pca_components,
+            batch_correct=args.batch_correct,
         )
 
     def validate(self) -> None:
@@ -65,3 +80,11 @@ class Phase3Config:
 
         if self.batch_size <= 0:
             raise ValueError("batch_size must be > 0")
+
+        if self.feature_mode not in _VALID_FEATURE_MODES:
+            raise ValueError(
+                f"feature_mode must be one of {sorted(_VALID_FEATURE_MODES)}, got: {self.feature_mode!r}"
+            )
+
+        if self.pca_components < 0:
+            raise ValueError("pca_components must be >= 0 (0 = disabled)")

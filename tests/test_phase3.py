@@ -128,6 +128,9 @@ class TestPhase3Config:
         assert config.random_state == 42
         assert config.batch_size == 32
         assert config.dry_run is False
+        assert config.feature_mode == "patches"
+        assert config.pca_components == 64
+        assert config.batch_correct is True
 
     def test_validate_passes_for_valid_config(self, tmp_path):
         from src.phase3.config import Phase3Config
@@ -217,6 +220,9 @@ class TestPhase3Config:
             random_state=7,
             batch_size=8,
             dry_run=True,
+            feature_mode="cls",
+            pca_components=32,
+            batch_correct=False,
         )
         config = Phase3Config.from_namespace(ns)
         assert config.phase1_dir == phase1_dir
@@ -225,6 +231,9 @@ class TestPhase3Config:
         assert config.reducer == "tsne"
         assert config.dry_run is True
         assert config.batch_size == 8
+        assert config.feature_mode == "cls"
+        assert config.pca_components == 32
+        assert config.batch_correct is False
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +496,9 @@ class TestBuildArgParser:
         assert args.random_state == 42
         assert args.batch_size == 32
         assert args.dry_run is False
+        assert args.feature_mode == "patches"
+        assert args.pca_components == 64
+        assert args.batch_correct is True
 
     def test_parser_dry_run_flag(self, tmp_path):
         from src.phase3.pipeline import build_arg_parser
@@ -515,55 +527,31 @@ class TestBuildArgParser:
 # ---------------------------------------------------------------------------
 
 
-def _make_mock_dino(n_embed: int = 768):
-    """Return mock AutoImageProcessor + AutoModel that produce fake embeddings."""
+def _make_mock_dino(n_embed: int = 768, n_patches: int = 196):
+    """Return mock AutoImageProcessor + AutoModel that produce fake embeddings.
+
+    The new features.py calls:
+        hidden = outputs.last_hidden_state.cpu().numpy()  # (B, T, D)
+    where T = 1 (CLS) + n_patches.
+    """
     mock_processor = MagicMock()
     mock_inputs = MagicMock()
     mock_inputs.to.return_value = mock_inputs
+    mock_processor.side_effect = lambda images, return_tensors: mock_inputs
 
-    mock_processor.return_value = mock_inputs
+    class _FakeHiddenState:
+        """Simulates a tensor of shape (B, T, D) with .cpu().numpy()."""
 
-    def _fake_call(images, return_tensors):
-        # Return a mock that batches with the right hidden state size
-        b = len(images) if isinstance(images, list) else 1
-        return mock_inputs
+        def cpu(self):
+            return self
 
-    mock_processor.side_effect = _fake_call
-
-    import numpy as np
+        def numpy(self):
+            # Return a fixed batch size of 4 tokens: CLS + n_patches
+            return np.random.rand(4, 1 + n_patches, n_embed).astype(np.float32)
 
     mock_outputs = MagicMock()
-
-    class _FakeTensor:
-        def __init__(self, b):
-            import numpy as np
-
-            self._data = np.random.rand(b, 197, n_embed).astype(np.float32)
-
-        def cpu(self):
-            return self
-
-        def numpy(self):
-            return self._data
-
-    # last_hidden_state[:, 0, :] should give (B, 768)
-    class _FakeHiddenState:
-        def __init__(self):
-            pass
-
-        def __getitem__(self, key):
-            # key is (slice(None), 0, slice(None))
-            import numpy as np
-            return _FakeCLSResult()
-
-    class _FakeCLSResult:
-        def cpu(self):
-            return self
-
-        def numpy(self):
-            return np.random.rand(4, n_embed).astype(np.float32)
-
     mock_outputs.last_hidden_state = _FakeHiddenState()
+
     mock_model = MagicMock()
     mock_model.return_value = mock_outputs
     mock_model.eval.return_value = mock_model
