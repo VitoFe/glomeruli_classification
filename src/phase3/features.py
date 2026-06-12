@@ -58,8 +58,7 @@ def extract_features(
 
     LOGGER.info("Extracting features for %d crops", len(crops_index))
     for row in crops_index:
-        crop_rel = row["crop_path"]
-        crop_path = config.output_dir / crop_rel
+        crop_path = config.output_dir / row["crop_path"].replace("\\", "/")
         img = cv2.imread(str(crop_path))
         if img is None:
             LOGGER.warning("Crop not found, skipping: %s", crop_path)

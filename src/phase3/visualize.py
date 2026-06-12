@@ -132,7 +132,7 @@ def _make_cluster_montages(
             info = crops_lookup.get(sid)
             if info is None:
                 continue
-            crop_path = config.output_dir / info["crop_path"]
+            crop_path = config.output_dir / info["crop_path"].replace("\\", "/")
             img = cv2.imread(str(crop_path))
             if img is None:
                 continue

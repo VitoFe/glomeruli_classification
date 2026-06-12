@@ -34,9 +34,9 @@ def build_crops(config: Phase3Config) -> list[dict[str, str]]:
     for sample in samples:
         sample_id = sample["sample_id"]
 
-        image_path = config.phase1_dir / sample["image_path"]
+        image_path = config.phase1_dir / _to_path(sample["image_path"])
         mask_rel = sample.get("mask_path", "")
-        mask_path = config.phase1_dir / mask_rel if mask_rel else None
+        mask_path = config.phase1_dir / _to_path(mask_rel) if mask_rel else None
 
         crop = _make_masked_crop(
             image_path, mask_path, config.crop_size, config.crop_padding_ratio
@@ -56,7 +56,8 @@ def build_crops(config: Phase3Config) -> list[dict[str, str]]:
                 "sample_id": sample_id,
                 "slide_id": sample.get("slide_id", ""),
                 "split": sample.get("split", ""),
-                "crop_path": str(crop_path.relative_to(config.output_dir)),
+                # Always write with forward slashes so the CSV is portable across OS
+                "crop_path": crop_path.relative_to(config.output_dir).as_posix(),
             }
         )
 
@@ -123,6 +124,11 @@ def _load_binary_mask(path: Path | None, imgsz: int) -> np.ndarray:
     if img.shape[0] != imgsz or img.shape[1] != imgsz:
         img = cv2.resize(img, (imgsz, imgsz), interpolation=cv2.INTER_NEAREST)
     return (img > 127).astype(np.uint8)
+
+
+def _to_path(p: str) -> Path:
+    """Convert a CSV path string to a Path, normalising Windows backslashes."""
+    return Path(p.replace("\\", "/"))
 
 
 def _load_all_samples(metadata_csv: Path) -> list[dict[str, str]]:
