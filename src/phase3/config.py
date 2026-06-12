@@ -34,9 +34,10 @@ class Phase3Config:
     # PCA components applied to embeddings before clustering (0 = disabled).
     # Reducing from 768-D to ~64 PCs dramatically improves KMeans quality.
     pca_components: int = 64
-    # Whiten PCA output (unit-variance, decorrelated axes) so KMeans's spherical
-    # cluster assumption holds. Strongly recommended.
-    pca_whiten: bool = True
+    # Whiten PCA output (unit-variance, decorrelated axes). Disabled by default:
+    # combined with L2 re-normalisation it spreads samples near-uniformly over a
+    # high-dimensional sphere and collapses cluster compactness (silhouette ~0).
+    pca_whiten: bool = False
     # Subtract per-slide mean from each embedding before clustering to remove
     # slide-level staining/batch drift and expose morphological variation.
     batch_correct: bool = True

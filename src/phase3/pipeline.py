@@ -175,10 +175,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--no-pca-whiten",
+        "--pca-whiten",
         dest="pca_whiten",
-        action="store_false",
-        help="Disable PCA whitening (whitening is ON by default and helps KMeans)",
+        action="store_true",
+        help=(
+            "Enable PCA whitening. OFF by default: with L2 re-normalisation it "
+            "spreads samples uniformly and collapses the silhouette score."
+        ),
     )
     parser.add_argument(
         "--no-batch-correct",
@@ -186,7 +189,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Disable per-slide mean subtraction (batch correction is ON by default)",
     )
-    parser.set_defaults(mask_aware_pool=True, pca_whiten=True, batch_correct=True)
+    parser.set_defaults(mask_aware_pool=True, pca_whiten=False, batch_correct=True)
     return parser
 
 

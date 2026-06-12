@@ -131,7 +131,7 @@ class TestPhase3Config:
         assert config.feature_mode == "patches"
         assert config.mask_aware_pool is True
         assert config.pca_components == 64
-        assert config.pca_whiten is True
+        assert config.pca_whiten is False
         assert config.batch_correct is True
 
     def test_validate_passes_for_valid_config(self, tmp_path):
@@ -599,7 +599,7 @@ class TestBuildArgParser:
         assert args.feature_mode == "patches"
         assert args.mask_aware_pool is True
         assert args.pca_components == 64
-        assert args.pca_whiten is True
+        assert args.pca_whiten is False
         assert args.batch_correct is True
 
     def test_parser_dry_run_flag(self, tmp_path):
