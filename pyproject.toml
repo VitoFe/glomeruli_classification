@@ -12,6 +12,11 @@ dependencies = [
     "ultralytics>=8.3",
     "torch>=2.0",
     "torchvision>=0.15",
+    "transformers>=4.40",
+    "scikit-learn>=1.3",
+    "umap-learn>=0.5",
+    "matplotlib>=3.8",
+    "pandas>=2.0",
 ]
 
 [project.optional-dependencies]

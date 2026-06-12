@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+from argparse import Namespace
+from dataclasses import dataclass
+from pathlib import Path
+
+_VALID_CLUSTER_METHODS = frozenset({"kmeans", "hdbscan", "both"})
+_VALID_REDUCERS = frozenset({"umap", "tsne", "both"})
+
+
+@dataclass(slots=True)
+class Phase3Config:
+    phase1_dir: Path
+    output_dir: Path = Path("artifacts/phase3")
+    model_name: str = "facebook/dinov2-base"
+    device: str = "auto"
+    crop_size: int = 224
+    crop_padding_ratio: float = 0.1
+    n_clusters: int = 6
+    cluster_method: str = "both"
+    reducer: str = "both"
+    random_state: int = 42
+    batch_size: int = 32
+    dry_run: bool = False
+
+    @classmethod
+    def from_namespace(cls, args: Namespace) -> Phase3Config:
+        return cls(
+            phase1_dir=Path(args.phase1_dir),
+            output_dir=Path(args.output_dir),
+            model_name=args.model_name,
+            device=args.device,
+            crop_size=args.crop_size,
+            crop_padding_ratio=args.crop_padding_ratio,
+            n_clusters=args.n_clusters,
+            cluster_method=args.cluster_method,
+            reducer=args.reducer,
+            random_state=args.random_state,
+            batch_size=args.batch_size,
+            dry_run=args.dry_run,
+        )
+
+    def validate(self) -> None:
+        if not self.phase1_dir.exists() or not self.phase1_dir.is_dir():
+            raise ValueError(f"phase1_dir does not exist: {self.phase1_dir}")
+
+        if self.crop_size <= 0:
+            raise ValueError("crop_size must be > 0")
+
+        if not 0.0 <= self.crop_padding_ratio <= 2.0:
+            raise ValueError("crop_padding_ratio must be between 0 and 2")
+
+        if self.n_clusters < 2:
+            raise ValueError("n_clusters must be >= 2")
+
+        if self.cluster_method not in _VALID_CLUSTER_METHODS:
+            raise ValueError(
+                f"cluster_method must be one of {sorted(_VALID_CLUSTER_METHODS)}, got: {self.cluster_method!r}"
+            )
+
+        if self.reducer not in _VALID_REDUCERS:
+            raise ValueError(
+                f"reducer must be one of {sorted(_VALID_REDUCERS)}, got: {self.reducer!r}"
+            )
+
+        if self.batch_size <= 0:
+            raise ValueError("batch_size must be > 0")

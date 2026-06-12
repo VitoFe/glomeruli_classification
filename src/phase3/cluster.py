@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import csv
+import logging
+from pathlib import Path
+
+import numpy as np
+
+from .config import Phase3Config
+
+LOGGER = logging.getLogger("phase3")
+
+# KMeans k-sweep range
+_K_SWEEP_MIN = 2
+_K_SWEEP_MAX = 10
+
+
+def run_clustering(
+    config: Phase3Config,
+    embeddings: np.ndarray,
+    sample_ids: list[str],
+    crops_index: list[dict[str, str]],
+) -> dict:
+    """Run KMeans and/or HDBSCAN, compute silhouette scores, write outputs.
+
+    Returns a summary dict with per-method metrics.
+    """
+    from sklearn.metrics import silhouette_score
+
+    meta_lookup = {r["sample_id"]: r for r in crops_index}
+
+    results: dict = {}
+    kmeans_labels: np.ndarray | None = None
+    hdbscan_labels: np.ndarray | None = None
+
+    if config.cluster_method in ("kmeans", "both"):
+        kmeans_labels, results["kmeans"] = _run_kmeans(
+            embeddings, config.n_clusters, config.random_state, silhouette_score
+        )
+
+    if config.cluster_method in ("hdbscan", "both"):
+        hdbscan_labels, results["hdbscan"] = _run_hdbscan(
+            embeddings, silhouette_score
+        )
+
+    rows = _build_assignment_rows(sample_ids, meta_lookup, kmeans_labels, hdbscan_labels)
+
+    reports_dir = config.output_dir / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    assignments_path = reports_dir / "cluster_assignments.csv"
+    _write_csv(rows, assignments_path)
+    LOGGER.info("Wrote cluster_assignments.csv to %s", assignments_path)
+
+    return results
+
+
+def _run_kmeans(
+    embeddings: np.ndarray,
+    n_clusters: int,
+    random_state: int,
+    silhouette_score,
+) -> tuple[np.ndarray, dict]:
+    from sklearn.cluster import KMeans
+
+    LOGGER.info("Running KMeans k=%d", n_clusters)
+    km = KMeans(n_clusters=n_clusters, random_state=random_state, n_init="auto")
+    labels = km.fit_predict(embeddings)
+    sil = _safe_silhouette(embeddings, labels, silhouette_score)
+    sizes = _cluster_sizes(labels)
+    LOGGER.info("KMeans silhouette=%.4f, sizes=%s", sil, sizes)
+
+    # Silhouette sweep over k = 2..10 (capped by sample count)
+    sweep: dict[str, float] = {}
+    max_k = min(_K_SWEEP_MAX, len(embeddings) - 1)
+    LOGGER.info("KMeans k-sweep (%d..%d)", _K_SWEEP_MIN, max_k)
+    for k in range(_K_SWEEP_MIN, max_k + 1):
+        km_k = KMeans(n_clusters=k, random_state=random_state, n_init="auto")
+        lbls_k = km_k.fit_predict(embeddings)
+        sweep[str(k)] = _safe_silhouette(embeddings, lbls_k, silhouette_score)
+    LOGGER.info("K-sweep silhouettes: %s", sweep)
+
+    summary = {
+        "silhouette": sil,
+        "cluster_sizes": sizes,
+        "k_sweep_silhouette": sweep,
+    }
+    return labels, summary
+
+
+def _run_hdbscan(embeddings: np.ndarray, silhouette_score) -> tuple[np.ndarray, dict]:
+    from sklearn.cluster import HDBSCAN
+
+    LOGGER.info("Running HDBSCAN")
+    hdb = HDBSCAN(min_cluster_size=5, min_samples=3)
+    labels = hdb.fit_predict(embeddings)
+
+    n_found = len(set(labels.tolist()) - {-1})
+    n_noise = int((labels == -1).sum())
+    LOGGER.info("HDBSCAN found %d clusters, %d noise points", n_found, n_noise)
+
+    valid_mask = labels != -1
+    if valid_mask.sum() > 1 and len(set(labels[valid_mask].tolist())) > 1:
+        sil = _safe_silhouette(embeddings[valid_mask], labels[valid_mask], silhouette_score)
+    else:
+        sil = 0.0
+
+    LOGGER.info("HDBSCAN silhouette=%.4f", sil)
+    summary = {
+        "silhouette": sil,
+        "n_clusters_found": n_found,
+        "n_noise": n_noise,
+        "cluster_sizes": _cluster_sizes(labels),
+    }
+    return labels, summary
+
+
+def _safe_silhouette(
+    embeddings: np.ndarray,
+    labels: np.ndarray,
+    silhouette_score,
+) -> float:
+    unique = set(labels.tolist())
+    if len(unique) < 2:
+        return 0.0
+    try:
+        return float(silhouette_score(embeddings, labels))
+    except Exception:
+        return 0.0
+
+
+def _build_assignment_rows(
+    sample_ids: list[str],
+    meta_lookup: dict[str, dict],
+    kmeans_labels: np.ndarray | None,
+    hdbscan_labels: np.ndarray | None,
+) -> list[dict]:
+    rows = []
+    for i, sid in enumerate(sample_ids):
+        meta = meta_lookup.get(sid, {})
+        rows.append(
+            {
+                "sample_id": sid,
+                "slide_id": meta.get("slide_id", ""),
+                "split": meta.get("split", ""),
+                "kmeans_label": int(kmeans_labels[i]) if kmeans_labels is not None else "",
+                "hdbscan_label": int(hdbscan_labels[i]) if hdbscan_labels is not None else "",
+            }
+        )
+    return rows
+
+
+def _cluster_sizes(labels: np.ndarray) -> dict[str, int]:
+    unique, counts = np.unique(labels, return_counts=True)
+    return {str(int(u)): int(c) for u, c in zip(unique, counts)}
+
+
+def _write_csv(rows: list[dict], path: Path) -> None:
+    if not rows:
+        path.write_text("", encoding="utf-8")
+        return
+    fieldnames = list(rows[0].keys())
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
