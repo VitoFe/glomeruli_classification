@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import logging
+import random
 from collections import Counter
 from pathlib import Path
 
@@ -106,6 +108,9 @@ def run_phase1(config: Phase1Config) -> dict[str, object]:
                     stop_early = True
                     break
 
+                seed_str = f"{pair.slide_id}_{ann_idx}_{config.random_seed}"
+                patch_seed = int(hashlib.md5(seed_str.encode()).hexdigest(), 16) % 1000000
+
                 sample = extract_patch_from_annotation(
                     reader=reader,
                     annotation=annotation,
@@ -113,6 +118,7 @@ def run_phase1(config: Phase1Config) -> dict[str, object]:
                     padding_ratio=config.padding_ratio,
                     min_mask_area_px=config.min_mask_area_px,
                     jitter_ratio=config.jitter_ratio,
+                    seed=patch_seed,
                 )
                 if sample is None:
                     skipped_counter["invalid_patch"] += 1
@@ -191,14 +197,11 @@ def run_phase1(config: Phase1Config) -> dict[str, object]:
             # Generate background patches for this slide
             num_bg = int(round(len(annotations) * config.bg_ratio))
             if num_bg > 0 and not stop_early:
-                import hashlib
-                import random
-
                 # 1. Determine all candidate coordinates on a grid
                 step = config.tile_size * 2
                 candidates = []
-                for cx in range(0, reader.width - config.tile_size, step):
-                    for cy in range(0, reader.height - config.tile_size, step):
+                for cx in range(0, reader.width - config.tile_size + 1, step):
+                    for cy in range(0, reader.height - config.tile_size + 1, step):
                         candidates.append((cx, cy))
 
                 # 2. Shuffle candidates deterministically
@@ -228,23 +231,21 @@ def run_phase1(config: Phase1Config) -> dict[str, object]:
                     if overlaps_any(cx, cy, config.tile_size, positive_boxes):
                         continue
 
-                    # Read the region to verify it's not empty white background
+                    # Extract background patch and check if it's mostly background
                     try:
-                        raw_image = reader.read_region_rgb(cx, cy, config.tile_size, config.tile_size)
+                        sample = extract_background_patch(
+                            reader=reader,
+                            x=cx,
+                            y=cy,
+                            tile_size=config.tile_size,
+                        )
                     except Exception as exc:
                         LOGGER.warning("Could not read background region at (%d, %d): %s", cx, cy, exc)
                         continue
 
+                    raw_image = sample.image
                     if is_mostly_background(raw_image):
                         continue
-
-                    # We have a valid background patch!
-                    sample = extract_background_patch(
-                        reader=reader,
-                        x=cx,
-                        y=cy,
-                        tile_size=config.tile_size,
-                    )
 
                     sample_id = f"{pair.slide_id}_bg_{bg_count:04d}"
                     final_image = sample.image

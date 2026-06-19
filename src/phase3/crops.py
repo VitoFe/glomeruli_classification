@@ -122,7 +122,7 @@ def _load_binary_mask(path: Path | None, imgsz: int) -> np.ndarray:
     if img is None:
         return np.zeros((imgsz, imgsz), dtype=np.uint8)
     if img.ndim == 3:
-        img = img.squeeze(-1)
+        img = img[..., 0]
     if img.shape != (imgsz, imgsz):
         img = cv2.resize(img, (imgsz, imgsz), interpolation=cv2.INTER_NEAREST)
     return (img > 127).astype(np.uint8)

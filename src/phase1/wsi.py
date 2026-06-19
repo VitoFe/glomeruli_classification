@@ -74,6 +74,7 @@ def extract_patch_from_annotation(
     padding_ratio: float,
     min_mask_area_px: int,
     jitter_ratio: float = 0.0,
+    seed: int | None = None,
 ) -> PatchSample | None:
     points = annotation.points.astype(np.float32)
     x_min, y_min = points.min(axis=0)
@@ -95,6 +96,7 @@ def extract_patch_from_annotation(
         slide_height=reader.height,
         padding_ratio=padding_ratio,
         jitter_ratio=jitter_ratio,
+        seed=seed,
     )
     x0, y0, x1, y1 = crop_bbox
 
@@ -174,6 +176,7 @@ def _compute_expanded_crop(
     slide_height: int,
     padding_ratio: float,
     jitter_ratio: float = 0.0,
+    seed: int | None = None,
 ) -> tuple[int, int, int, int]:
     bbox_w = max(1.0, x_max - x_min)
     bbox_h = max(1.0, y_max - y_min)
@@ -187,8 +190,13 @@ def _compute_expanded_crop(
 
     if jitter_ratio > 0.0:
         limit = base * min(jitter_ratio, padding_ratio)
-        dx = float(np.random.uniform(-limit, limit))
-        dy = float(np.random.uniform(-limit, limit))
+        if seed is not None:
+            rng = np.random.default_rng(seed)
+            dx = float(rng.uniform(-limit, limit))
+            dy = float(rng.uniform(-limit, limit))
+        else:
+            dx = float(np.random.uniform(-limit, limit))
+            dy = float(np.random.uniform(-limit, limit))
         x0 = int(np.floor(x0 + dx))
         y0 = int(np.floor(y0 + dy))
         x1 = int(np.ceil(x1 + dx))
