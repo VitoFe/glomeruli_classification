@@ -71,6 +71,7 @@ def run_phase3(config: Phase3Config) -> dict:
             "output_dir": str(config.output_dir),
             "crop_size": config.crop_size,
             "crop_padding_ratio": config.crop_padding_ratio,
+            "mask_mode": config.mask_mode,
             "random_state": config.random_state,
             "batch_size": config.batch_size,
             "device": config.device,
@@ -127,6 +128,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.1,
         help="Fractional padding added around the mask bounding box",
+    )
+    parser.add_argument(
+        "--mask-mode",
+        default="hard",
+        choices=["hard", "soft", "none"],
+        help=(
+            "Background treatment for crops: 'hard' (zero to black, legacy), "
+            "'soft' (feathered attenuation), 'none' (keep surrounding tissue). "
+            "'hard' is out-of-distribution for DINOv2 — try all three."
+        ),
     )
     parser.add_argument(
         "--n-clusters",

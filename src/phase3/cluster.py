@@ -51,6 +51,18 @@ def run_clustering(
         hdb_input = hdbscan_coords if hdbscan_coords is not None else embeddings
         hdbscan_labels, results["hdbscan"] = _run_hdbscan(hdb_input, silhouette_score)
 
+    if config.cluster_method in ("kmeans", "hdbscan", "both"):
+        # Record which space each silhouette was computed in. KMeans runs on the
+        # preprocessed PCA embeddings; HDBSCAN runs on the UMAP coords (when
+        # provided). The two silhouettes are therefore NOT directly comparable.
+        if "kmeans" in results:
+            results["kmeans"]["space"] = f"pca/proc ({embeddings.shape[1]}-D)"
+        if "hdbscan" in results:
+            if hdbscan_coords is not None:
+                results["hdbscan"]["space"] = f"umap ({hdbscan_coords.shape[1]}-D)"
+            else:
+                results["hdbscan"]["space"] = f"pca/proc ({embeddings.shape[1]}-D)"
+
     rows = _build_assignment_rows(sample_ids, meta_lookup, kmeans_labels, hdbscan_labels)
 
     reports_dir = config.output_dir / "reports"
