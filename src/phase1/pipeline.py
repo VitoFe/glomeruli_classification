@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import logging
+import random
 from collections import Counter
 from pathlib import Path
 
@@ -22,7 +24,7 @@ from .normalize import (
     is_mostly_background,
     load_rgb_image,
 )
-from .wsi import OpenSlideReader, SlideReadError, extract_patch_from_annotation
+from .wsi import OpenSlideReader, SlideReadError, extract_patch_from_annotation, extract_background_patch
 from .yolo import split_slide_ids, write_data_yaml, write_yolo_polygon_label
 
 LOGGER = logging.getLogger("phase1")
@@ -106,12 +108,17 @@ def run_phase1(config: Phase1Config) -> dict[str, object]:
                     stop_early = True
                     break
 
+                seed_str = f"{pair.slide_id}_{ann_idx}_{config.random_seed}"
+                patch_seed = int(hashlib.md5(seed_str.encode()).hexdigest(), 16) % 1000000
+
                 sample = extract_patch_from_annotation(
                     reader=reader,
                     annotation=annotation,
                     tile_size=config.tile_size,
                     padding_ratio=config.padding_ratio,
                     min_mask_area_px=config.min_mask_area_px,
+                    jitter_ratio=config.jitter_ratio,
+                    seed=patch_seed,
                 )
                 if sample is None:
                     skipped_counter["invalid_patch"] += 1
@@ -186,6 +193,124 @@ def run_phase1(config: Phase1Config) -> dict[str, object]:
                     }
                 )
                 total_written += 1
+
+            # Generate background patches for this slide
+            num_bg = int(round(len(annotations) * config.bg_ratio))
+            if num_bg > 0 and not stop_early:
+                # 1. Determine all candidate coordinates on a grid
+                step = config.tile_size * 2
+                candidates = []
+                for cx in range(0, reader.width - config.tile_size + 1, step):
+                    for cy in range(0, reader.height - config.tile_size + 1, step):
+                        candidates.append((cx, cy))
+
+                # 2. Shuffle candidates deterministically
+                seed_offset = int(hashlib.md5(pair.slide_id.encode()).hexdigest(), 16) % 1000000
+                rng = random.Random(config.random_seed + seed_offset)
+                rng.shuffle(candidates)
+
+                # 3. Get positive bounding boxes on this slide to avoid overlapping
+                positive_boxes = [ann.bbox for ann in annotations]
+
+                # Helper: check for overlap
+                def overlaps_any(bx, by, size, pos_boxes):
+                    tx0, ty0, tx1, ty1 = bx, by, bx + size, by + size
+                    for ax0, ay0, ax1, ay1 in pos_boxes:
+                        if not (tx1 <= ax0 or tx0 >= ax1 or ty1 <= ay0 or ty0 >= ay1):
+                            return True
+                    return False
+
+                bg_count = 0
+                for cx, cy in candidates:
+                    if config.dry_run_limit is not None and total_written >= config.dry_run_limit:
+                        stop_early = True
+                        break
+                    if bg_count >= num_bg:
+                        break
+
+                    if overlaps_any(cx, cy, config.tile_size, positive_boxes):
+                        continue
+
+                    # Extract background patch and check if it's mostly background
+                    try:
+                        sample = extract_background_patch(
+                            reader=reader,
+                            x=cx,
+                            y=cy,
+                            tile_size=config.tile_size,
+                        )
+                    except Exception as exc:
+                        LOGGER.warning("Could not read background region at (%d, %d): %s", cx, cy, exc)
+                        continue
+
+                    raw_image = sample.image
+                    if is_mostly_background(raw_image):
+                        continue
+
+                    sample_id = f"{pair.slide_id}_bg_{bg_count:04d}"
+                    final_image = sample.image
+                    normalized = False
+                    normalization_status = "disabled"
+
+                    if normalizer is not None:
+                        normalization_status = "ok"
+                        if not normalizer.is_fitted:
+                            normalizer.fit(raw_image)
+                            normalization_status = "fitted_from_first_patch"
+
+                        if normalizer.is_fitted:
+                            try:
+                                final_image = normalizer.transform(raw_image)
+                                normalized = True
+                                if normalization_status != "fitted_from_first_patch":
+                                    normalization_status = "ok"
+                            except Exception as exc:
+                                normalization_status = f"transform_failed:{exc.__class__.__name__}"
+                                final_image = raw_image
+
+                    image_path = _split_image_path(output_paths, split, sample_id)
+                    label_path = _split_label_path(output_paths, split, sample_id)
+                    mask_path = output_paths["masks_dir"] / f"{sample_id}.png"
+
+                    _save_rgb_png(image_path, final_image)
+                    _save_mask_png(mask_path, sample.mask)
+
+                    # write empty label file for background patch
+                    label_path.write_text("", encoding="utf-8")
+
+                    raw_path = ""
+                    if config.keep_raw_patches:
+                        raw_patch_path = output_paths["raw_patches_dir"] / f"{sample_id}.png"
+                        _save_rgb_png(raw_patch_path, raw_image)
+                        raw_path = str(raw_patch_path)
+
+                    metadata_rows.append(
+                        {
+                            "sample_id": sample_id,
+                            "slide_id": pair.slide_id,
+                            "annotation_name": "background",
+                            "annotation_type": "background",
+                            "split": split,
+                            "normalized": int(normalized),
+                            "normalization_status": normalization_status,
+                            "image_path": str(image_path.relative_to(config.output_dir)),
+                            "label_path": str(label_path.relative_to(config.output_dir)),
+                            "mask_path": str(mask_path.relative_to(config.output_dir)),
+                            "raw_patch_path": str(Path(raw_path).relative_to(config.output_dir)) if raw_path else "",
+                            "mask_area_px": 0,
+                            "polygon_vertices": 0,
+                            "crop_x0": cx,
+                            "crop_y0": cy,
+                            "crop_x1": cx + config.tile_size,
+                            "crop_y1": cy + config.tile_size,
+                            "bbox_xmin": 0,
+                            "bbox_ymin": 0,
+                            "bbox_xmax": 0,
+                            "bbox_ymax": 0,
+                        }
+                    )
+                    total_written += 1
+                    bg_count += 1
 
         if stop_early:
             break
@@ -273,6 +398,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Optional cap on the number of samples to export",
+    )
+    parser.add_argument(
+        "--bg-ratio",
+        type=float,
+        default=0.2,
+        help="Ratio of background patches to extract relative to positive patches",
+    )
+    parser.add_argument(
+        "--jitter-ratio",
+        type=float,
+        default=0.1,
+        help="Range of random offset to add during positive patch extraction (0.0 to 0.5)",
     )
     return parser
 

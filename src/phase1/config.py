@@ -21,6 +21,8 @@ class Phase1Config:
     reference_image: Path | None = None
     min_mask_area_px: int = 64
     dry_run_limit: int | None = None
+    bg_ratio: float = 0.2
+    jitter_ratio: float = 0.1
 
     @classmethod
     def from_namespace(cls, args: Namespace) -> "Phase1Config":
@@ -39,6 +41,8 @@ class Phase1Config:
             reference_image=Path(args.reference_image) if args.reference_image else None,
             min_mask_area_px=args.min_mask_area_px,
             dry_run_limit=args.dry_run_limit,
+            bg_ratio=getattr(args, "bg_ratio", 0.2),
+            jitter_ratio=getattr(args, "jitter_ratio", 0.1),
         )
 
     def validate(self) -> None:
@@ -68,3 +72,9 @@ class Phase1Config:
 
         if self.reference_image is not None and not self.reference_image.exists():
             raise ValueError(f"Reference image does not exist: {self.reference_image}")
+
+        if self.bg_ratio < 0.0:
+            raise ValueError("bg_ratio must be >= 0.0")
+
+        if not 0.0 <= self.jitter_ratio <= 0.5:
+            raise ValueError("jitter_ratio must be between 0.0 and 0.5")

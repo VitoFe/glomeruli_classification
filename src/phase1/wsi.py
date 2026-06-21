@@ -73,6 +73,8 @@ def extract_patch_from_annotation(
     tile_size: int,
     padding_ratio: float,
     min_mask_area_px: int,
+    jitter_ratio: float = 0.0,
+    seed: int | None = None,
 ) -> PatchSample | None:
     points = annotation.points.astype(np.float32)
     x_min, y_min = points.min(axis=0)
@@ -93,6 +95,8 @@ def extract_patch_from_annotation(
         slide_width=reader.width,
         slide_height=reader.height,
         padding_ratio=padding_ratio,
+        jitter_ratio=jitter_ratio,
+        seed=seed,
     )
     x0, y0, x1, y1 = crop_bbox
 
@@ -142,6 +146,27 @@ def extract_patch_from_annotation(
     )
 
 
+def extract_background_patch(
+    reader: OpenSlideReader,
+    x: int,
+    y: int,
+    tile_size: int,
+) -> PatchSample:
+    """Extract a background patch with no annotated objects."""
+    image = reader.read_region_rgb(x, y, tile_size, tile_size)
+    crop_bbox = (int(x), int(y), int(x + tile_size), int(y + tile_size))
+    mask = np.zeros((tile_size, tile_size), dtype=np.uint8)
+    polygon_norm = np.empty((0, 2), dtype=np.float32)
+    return PatchSample(
+        image=image,
+        mask=mask,
+        polygon_norm=polygon_norm,
+        crop_bbox_l0=crop_bbox,
+        source_bbox_l0=(0, 0, 0, 0),
+        mask_area_px=0,
+    )
+
+
 def _compute_expanded_crop(
     x_min: float,
     y_min: float,
@@ -150,6 +175,8 @@ def _compute_expanded_crop(
     slide_width: int,
     slide_height: int,
     padding_ratio: float,
+    jitter_ratio: float = 0.0,
+    seed: int | None = None,
 ) -> tuple[int, int, int, int]:
     bbox_w = max(1.0, x_max - x_min)
     bbox_h = max(1.0, y_max - y_min)
@@ -160,6 +187,20 @@ def _compute_expanded_crop(
     y0 = int(np.floor(y_min - pad))
     x1 = int(np.ceil(x_max + pad))
     y1 = int(np.ceil(y_max + pad))
+
+    if jitter_ratio > 0.0:
+        limit = base * min(jitter_ratio, padding_ratio)
+        if seed is not None:
+            rng = np.random.default_rng(seed)
+            dx = float(rng.uniform(-limit, limit))
+            dy = float(rng.uniform(-limit, limit))
+        else:
+            dx = float(np.random.uniform(-limit, limit))
+            dy = float(np.random.uniform(-limit, limit))
+        x0 = int(np.floor(x0 + dx))
+        y0 = int(np.floor(y0 + dy))
+        x1 = int(np.ceil(x1 + dx))
+        y1 = int(np.ceil(y1 + dy))
 
     x0 = max(0, x0)
     y0 = max(0, y0)
