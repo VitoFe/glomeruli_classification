@@ -1,32 +1,3 @@
-"""
-Phase 3 diagnostics — confound checks and cross-model robustness report.
-
-Run after any phase3 output directory exists (or several) to compute:
-  - PC1 (first principal component of the DINOv2/UNI/etc. embeddings)
-  - confound checks: correlation of PC1 with glomerulus size and crop
-    foreground-fraction (framing/clipping)
-  - slide-independence check (NMI between cluster labels and slide_id)
-  - cross-model PC1 agreement (Spearman rho between any two runs)
-
-Usage (from the project root, i.e. the directory containing `artifacts/`):
-
-    python src/phase3/diagnostics.py \
-        --phase1-dir artifacts/phase1 \
-        --runs hard:artifacts/phase3_hard large:artifacts/phase3_large \
-               uni:artifacts/phase3_uni h0mini:artifacts/phase3_h0mini \
-        --base hard \
-        --report-out artifacts/phase3_diagnostics_report.md
-
-`--runs` takes one or more `label:path` pairs, where `path` is a phase3 output
-directory (must contain features/embeddings.npy and features/feature_index.csv).
-`--base` selects which run's PC1 every other run is compared against (defaults to
-the first run given). The script never re-runs the pipeline or touches the model —
-it only reads existing saved embeddings, so it is cheap to re-run any time.
-
-Output: a single Markdown report with one table per check, written to
---report-out (printed to stdout as well if no path is given).
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -57,12 +28,7 @@ def pc1_of(run_dir: Path) -> pd.Series:
 
 
 def foreground_fraction(run_dir: Path, sample_ids) -> pd.Series:
-    """Fraction of non-black pixels per crop — proxy for framing/clipping.
-
-    Only meaningful when mask_mode is 'hard' or 'soft'. For mask_mode='none'
-    all pixels are tissue so the fraction is ~1.0 for every sample, giving
-    near-zero variance and a meaningless (n/a) Spearman rho in the confound table.
-    """
+    """Fraction of non-black pixels per crop — proxy for framing/clipping."""
     crops_dir = run_dir / "crops"
     out = {}
     for sid in sample_ids:

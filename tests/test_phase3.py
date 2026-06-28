@@ -10,18 +10,12 @@ import cv2
 import numpy as np
 import pytest
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
 _IMGSZ = 640
 _CROP_SIZE = 224
 _N_TRAIN = 6
 _N_VAL = 2
 _N_TOTAL = _N_TRAIN + _N_VAL
 
-# ---------------------------------------------------------------------------
-# Synthetic fixture builders (reuse Phase 1 layout from test_phase2)
-# ---------------------------------------------------------------------------
 
 
 def _make_central_mask(imgsz: int = _IMGSZ) -> np.ndarray:
@@ -108,11 +102,6 @@ def _make_fake_embeddings(n: int, dim: int = 768) -> np.ndarray:
     emb = rng.standard_normal((n, dim)).astype(np.float32)
     norms = np.linalg.norm(emb, axis=1, keepdims=True)
     return emb / np.where(norms == 0, 1.0, norms)
-
-
-# ---------------------------------------------------------------------------
-# TestPhase3Config
-# ---------------------------------------------------------------------------
 
 
 class TestPhase3Config:
@@ -221,6 +210,7 @@ class TestPhase3Config:
             device="cpu",
             crop_size=112,
             crop_padding_ratio=0.05,
+            mask_mode="soft",
             n_clusters=3,
             cluster_method="kmeans",
             reducer="tsne",
@@ -236,6 +226,7 @@ class TestPhase3Config:
         )
         config = Phase3Config.from_namespace(ns)
         assert config.phase1_dir == phase1_dir
+        assert config.mask_mode == "soft"
         assert config.n_clusters == 3
         assert config.cluster_method == "kmeans"
         assert config.reducer == "tsne"
@@ -247,12 +238,6 @@ class TestPhase3Config:
         assert config.pca_whiten is False
         assert config.batch_correct is False
         assert config.hdbscan_umap_components == 0
-
-
-# ---------------------------------------------------------------------------
-# TestBuildCrops
-# ---------------------------------------------------------------------------
-
 
 class TestBuildCrops:
     def test_crops_dir_is_populated(self, tmp_path):
@@ -344,11 +329,6 @@ class TestBuildCrops:
         assert crop.shape == (32, 32, 3)
 
 
-# ---------------------------------------------------------------------------
-# TestRunClustering
-# ---------------------------------------------------------------------------
-
-
 class TestRunClustering:
     def test_kmeans_writes_cluster_assignments_csv(self, tmp_path):
         from src.phase3.cluster import run_clustering
@@ -420,12 +400,6 @@ class TestRunClustering:
         assert "n_clusters_found" in results["hdbscan"]
         assert "silhouette" in results["hdbscan"]
 
-
-# ---------------------------------------------------------------------------
-# TestPreprocessEmbeddings
-# ---------------------------------------------------------------------------
-
-
 class TestPreprocessEmbeddings:
     def test_pca_reduces_dimensionality(self, tmp_path):
         from src.phase3.cluster import preprocess_embeddings
@@ -473,12 +447,6 @@ class TestPreprocessEmbeddings:
         proc = preprocess_embeddings(config, embeddings, sample_ids, crops_index)
         assert proc.shape == (n, 32)
 
-
-# ---------------------------------------------------------------------------
-# TestMaskedPatchMean
-# ---------------------------------------------------------------------------
-
-
 class TestMaskedPatchMean:
     def test_background_patches_are_down_weighted(self):
         from src.phase3.features import _masked_patch_mean
@@ -513,12 +481,6 @@ class TestMaskedPatchMean:
         img = np.full((8, 8, 3), 100, dtype=np.uint8)
         out = _masked_patch_mean(patches, [img])
         assert np.allclose(out[0], patches[0].mean(axis=0))
-
-
-# ---------------------------------------------------------------------------
-# TestRunReduction
-# ---------------------------------------------------------------------------
-
 
 class TestRunReduction:
     def test_tsne_writes_projection_csv(self, tmp_path):
@@ -570,12 +532,6 @@ class TestRunReduction:
 
         assert "tsne" in result
         assert result["tsne"].shape == (15, 2)
-
-
-# ---------------------------------------------------------------------------
-# TestBuildArgParser
-# ---------------------------------------------------------------------------
-
 
 class TestBuildArgParser:
     def test_parser_accepts_required_arg(self, tmp_path):
@@ -632,18 +588,8 @@ class TestBuildArgParser:
             assert args.cluster_method == method
 
 
-# ---------------------------------------------------------------------------
-# TestRunPhase3 (end-to-end with mocked DINOv2)
-# ---------------------------------------------------------------------------
-
-
 def _make_mock_dino(n_embed: int = 768, n_patches: int = 196):
-    """Return mock AutoImageProcessor + AutoModel that produce fake embeddings.
-
-    The new features.py calls:
-        hidden = outputs.last_hidden_state.cpu().numpy()  # (B, T, D)
-    where T = 1 (CLS) + n_patches.
-    """
+    """Return mock AutoImageProcessor + AutoModel that produce fake embeddings"""
     mock_processor = MagicMock()
     mock_inputs = MagicMock()
     mock_inputs.to.return_value = mock_inputs

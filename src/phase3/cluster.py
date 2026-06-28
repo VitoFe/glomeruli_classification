@@ -15,24 +15,13 @@ _K_SWEEP_MIN = 2
 _K_SWEEP_MAX = 10
 
 
-def run_clustering(
-    config: Phase3Config,
+def run_clustering(config: Phase3Config,
     embeddings: np.ndarray,
     sample_ids: list[str],
     crops_index: list[dict[str, str]],
     hdbscan_coords: np.ndarray | None = None,
 ) -> dict:
-    """Run KMeans and/or HDBSCAN, compute silhouette scores, write outputs.
-
-    Args:
-        embeddings:      Pre-processed embeddings (PCA space). Used by KMeans.
-        hdbscan_coords:  Optional low-dimensional UMAP embedding to use for
-                         HDBSCAN instead of the high-dimensional PCA space.
-                         Passing UMAP coords eliminates the concentration-of-
-                         measure effect that causes excessive noise labels.
-
-    Returns a summary dict with per-method metrics.
-    """
+    """Run KMeans and/or HDBSCAN, compute silhouette scores"""
     from sklearn.metrics import silhouette_score
 
     meta_lookup = {r["sample_id"]: r for r in crops_index}
@@ -74,23 +63,13 @@ def run_clustering(
     return results
 
 
-# ---------------------------------------------------------------------------
-# Pre-processing (shared by clustering AND dimensionality reduction)
-# ---------------------------------------------------------------------------
-
 def preprocess_embeddings(
     config: Phase3Config,
     embeddings: np.ndarray,
     sample_ids: list[str],
     crops_index: list[dict[str, str]],
 ) -> np.ndarray:
-    """Apply batch correction and/or (whitened) PCA, then L2 re-normalise.
-
-    Pipeline:
-      1. Per-slide mean subtraction  (if config.batch_correct)
-      2. PCA, optionally whitened     (if config.pca_components > 0)
-      3. L2 re-normalisation
-    """
+    """Apply batch correction and/or (whitened) PCA, then L2 re-normalise."""
     meta_lookup = {r["sample_id"]: r for r in crops_index}
     slide_ids = [meta_lookup.get(sid, {}).get("slide_id", "") for sid in sample_ids]
 
@@ -136,10 +115,6 @@ def _apply_pca(
     pca = PCA(n_components=n_components, random_state=random_state, whiten=whiten)
     return pca.fit_transform(X)
 
-
-# ---------------------------------------------------------------------------
-# Clustering algorithms
-# ---------------------------------------------------------------------------
 
 def _run_kmeans(
     embeddings: np.ndarray,
@@ -210,10 +185,6 @@ def _run_hdbscan(embeddings: np.ndarray, silhouette_score) -> tuple[np.ndarray, 
     }
     return labels, summary
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _safe_silhouette(
     embeddings: np.ndarray,

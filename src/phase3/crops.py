@@ -13,11 +13,7 @@ LOGGER = logging.getLogger("phase3")
 
 
 def build_crops(config: Phase3Config) -> list[dict[str, str]]:
-    """Load Phase 1 patches + GT masks, apply masks, tight-crop, resize, save.
-
-    Returns the list of rows that will form crops_index.csv. Each row maps
-    sample_id -> relative crop path (relative to config.output_dir).
-    """
+    """Load Phase 1 patches + GT masks, apply masks, tight-crop, resize, save."""
     metadata_csv = config.phase1_dir / "reports" / "phase1_metadata.csv"
     if not metadata_csv.exists():
         raise FileNotFoundError(f"phase1_metadata.csv not found: {metadata_csv}")
@@ -83,13 +79,7 @@ def _make_masked_crop(
     padding_ratio: float,
     mask_mode: str = "hard",
 ) -> np.ndarray | None:
-    """Return an RGB (crop_size x crop_size) numpy array, or None on failure.
-
-    mask_mode controls how the region outside the glomerulus is treated:
-      "hard" — zero background to black (legacy behaviour)
-      "soft" — feather the mask edge and attenuate the surround
-      "none" — leave surrounding tissue untouched (only tight-crop to bbox)
-    """
+    """Return an RGB (crop_size x crop_size) numpy array, or None on failure."""
     image = cv2.imread(str(image_path))
     if image is None:
         return None

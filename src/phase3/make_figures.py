@@ -1,38 +1,3 @@
-"""
-Phase 3 figure generator — PC1 ordering strip and cluster sample grids.
-
-Regenerates the two composite figures used in the report directly from a phase3
-run's saved outputs (embeddings + crops), with no manual crop upload needed.
-
-1. PC1 ordering strip: N crops evenly spaced along the first principal component,
-   arranged left-to-right with an "Increasing PC1" arrow — visualises the
-   morphological axis (e.g. texture-rich -> smooth/sclerotic).
-
-2. Cluster sample grid: a random sample of crops from a given cluster label
-   (e.g. a HDBSCAN subgroup), arranged in a grid with slide-id labels — useful for
-   visually inspecting a specific cluster of interest (e.g. the UNI subgroup).
-
-Both subcommands write directly into <run_dir>/figures/, alongside the pipeline's
-own UMAP/t-SNE scatter plots, so they're versioned with the rest of that run's
-output rather than living only in chat history.
-
-Usage:
-
-    # PC1 ordering strip, 8 crops evenly spaced along PC1
-    python diagnostics/make_figures.py pc1-strip \
-        --run-dir artifacts/phase3_hard \
-        --n 8 \
-        --out artifacts/phase3_hard/figures/pc1_ordering_figure.png
-
-    # Cluster sample grid: 8 random crops from HDBSCAN cluster 1
-    python diagnostics/make_figures.py cluster-grid \
-        --run-dir artifacts/phase3_uni \
-        --cluster-label 1 \
-        --label-column hdbscan_label \
-        --n 8 \
-        --seed 42 \
-        --out artifacts/phase3_uni/figures/uni_subgroup_grid.png
-"""
 
 from __future__ import annotations
 

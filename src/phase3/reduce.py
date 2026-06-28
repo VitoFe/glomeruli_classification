@@ -16,11 +16,7 @@ def run_reduction(
     embeddings: np.ndarray,
     sample_ids: list[str],
 ) -> dict[str, np.ndarray]:
-    """Project embeddings to 2D with UMAP and/or t-SNE.
-
-    Returns a dict mapping method name -> (N, 2) coordinate array.
-    Also writes reports/projection_2d.csv.
-    """
+    """Project embeddings to 2D with UMAP and/or t-SNE."""
     projections: dict[str, np.ndarray] = {}
 
     if config.reducer in ("umap", "both"):

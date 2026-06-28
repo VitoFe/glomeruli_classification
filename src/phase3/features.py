@@ -14,15 +14,6 @@ LOGGER = logging.getLogger("phase3")
 
 
 def _seed_everything(seed: int) -> None:
-    """Make embedding extraction bit-reproducible across reruns.
-
-    GPU floating-point kernels (cuDNN/cuBLAS attention & conv) are not
-    bit-exact across runs by default even with a fixed random_state — this is
-    the actual source of the run-to-run cluster-count drift observed in
-    HDBSCAN/UMAP downstream (those libraries are themselves deterministic on
-    identical input — verified separately). Forcing deterministic algorithms
-    here, upstream of everything else, is what actually fixes it.
-    """
     import os
     import random
 
@@ -33,24 +24,13 @@ def _seed_everything(seed: int) -> None:
 
         torch.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)
-        # cuDNN convolution/attention kernels pick the fastest algorithm by
-        # default, which is not guaranteed bit-reproducible run to run.
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
-        # Some PyTorch ops have no deterministic GPU implementation; setting
-        # warn_only avoids hard-crashing the whole pipeline on one of those.
         torch.use_deterministic_algorithms(True, warn_only=True)
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    except Exception as exc:  # pragma: no cover - torch always present here
+    except Exception as exc:
         LOGGER.warning("Could not fully configure deterministic mode: %s", exc)
 
-# Models that must be loaded via timm.create_model("hf-hub:...") rather than
-# transformers.AutoModel — their HF repos ship a config that is NOT compatible
-# with transformers' TimmWrapperModel shim (e.g. custom mlp_layer/act_layer),
-# and AutoModel.from_pretrained raises:
-#   TypeError: _create_timm_model_with_error_handling() got multiple values
-#   for keyword argument 'num_classes'
-# Each entry gives the extra kwargs timm needs, per the model's own README.
 _TIMM_NATIVE_MODELS: dict[str, dict] = {
     "bioptimus/H0-mini": {"mlp_layer": "SwiGLUPacked", "act_layer": "SiLU"},
     "bioptimus/H-optimus-0": {"init_values": 1e-5, "dynamic_img_size": False},
@@ -63,12 +43,7 @@ def _is_timm_native(model_name: str) -> bool:
 
 
 def _load_transformers_model(model_name: str, device):
-    """Load a standard HF transformers ViT (DINOv2, DINOv3, UNI, ...).
 
-    Returns (forward_fn, preprocess_fn) where:
-      preprocess_fn(list[np.ndarray RGB]) -> opaque batch object
-      forward_fn(batch object)            -> (B, T, D) numpy array (CLS + patches)
-    """
     import torch
     from transformers import AutoImageProcessor, AutoModel
 
@@ -88,22 +63,14 @@ def _load_transformers_model(model_name: str, device):
 
 
 def _load_timm_native(model_name: str, device):
-    """Load a timm-hub-only checkpoint (H0-mini, H-optimus-0/1, ...).
 
-    These ship HF configs that are incompatible with transformers' TimmWrapperModel
-    shim, so they must go through timm.create_model("hf-hub:...") directly, per the
-    model's own README. forward_features() on a timm ViT returns (B, T, D) with the
-    CLS token at index 0 — the same convention _pool_features already expects.
-    """
     import torch
     import timm
     from timm.data import resolve_data_config
     from timm.data.transforms_factory import create_transform
 
     extra_kwargs = dict(_TIMM_NATIVE_MODELS[model_name])
-    # mlp_layer / act_layer are documented as class references (e.g.
-    # timm.layers.SwiGLUPacked, torch.nn.SiLU); resolve the string names used in
-    # the registry above to the actual classes timm.create_model expects.
+    # mlp_layer / act_layer are documented as class references (e.g. timm.layers.SwiGLUPacked, torch.nn.SiLU)
     if "mlp_layer" in extra_kwargs:
         extra_kwargs["mlp_layer"] = getattr(timm.layers, extra_kwargs["mlp_layer"])
     if "act_layer" in extra_kwargs:
@@ -135,17 +102,7 @@ def extract_features(
     config: Phase3Config,
     crops_index: list[dict[str, str]],
 ) -> tuple[np.ndarray, list[str]]:
-    """Extract DINOv2 embeddings for every crop.
-
-    The embedding strategy is controlled by config.feature_mode:
-      "cls"     — CLS token only (row 0 of last_hidden_state)
-      "patches" — mean of spatial patch tokens (rows 1:)
-      "both"    — L2-normalised concat of CLS + mean patches
-
-    Returns:
-        embeddings: float32 array of shape (N, D), L2-normalised.
-        sample_ids: list of sample_id strings in row-matching order.
-    """
+    """Extract DINOv2 embeddings for every crop. """
     import torch
 
     _seed_everything(config.random_state)
@@ -224,7 +181,6 @@ def extract_features(
 
 
 def load_embeddings(config: Phase3Config) -> tuple[np.ndarray, list[str]]:
-    """Load previously saved embeddings and feature index from disk."""
     features_dir = config.output_dir / "features"
     emb_path = features_dir / "embeddings.npy"
     index_path = features_dir / "feature_index.csv"
@@ -247,12 +203,7 @@ def _pool_features(
     mode: str,
     mask_aware: bool,
 ) -> np.ndarray:
-    """Pool DINOv2 hidden states according to mode.
-
-    hidden: (B, T, D) — T = 1 CLS + N_patches
-    images: list of B RGB uint8 crops (background is exactly 0); used to
-            down-weight background patches when mask_aware is True.
-    """
+    """Pool DINOv2 hidden states according to mode"""
     cls = hidden[:, 0, :]           # (B, D)
     patches = hidden[:, 1:, :]      # (B, N_patches, D)
 
@@ -271,13 +222,7 @@ def _pool_features(
 
 
 def _masked_patch_mean(patches: np.ndarray, images: list[np.ndarray]) -> np.ndarray:
-    """Foreground-weighted mean of patch tokens.
-
-    For each image, the non-black mask is down-sampled to the DINOv2 patch grid
-    and used as per-patch weights, so zeroed background patches do not dilute the
-    pooled embedding. Falls back to a plain mean for fully-black crops or when the
-    patch count is not a perfect square (cannot infer the grid).
-    """
+    """Foreground-weighted mean of patch tokens"""
     n_batch, n_patches, dim = patches.shape
     grid = int(round(math.sqrt(n_patches)))
     if grid * grid != n_patches:

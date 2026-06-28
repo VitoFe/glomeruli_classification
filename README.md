@@ -112,6 +112,8 @@ artifacts/phase2/
     train/
 ```
 
+
+
 ## Phase 3
 
 Phase 3 does the following:
@@ -155,6 +157,47 @@ uv run python -m src.phase3 \
   --device cpu
 ```
 
+### Reproducing the full study
+
+The single run above produces the canonical (hard-masked `dinov2-base`) result.
+The robustness sweep, diagnostics report, and report figures are reproduced
+end-to-end in `notebooks/phase3_walkthrough.ipynb`. It runs Phase 3 across eight
+configurations — three masking modes and five additional backbones — then
+aggregates them:
+
+```bash
+# Masking modes (canonical run uses the default --mask-mode hard)
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_hard
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_soft --mask-mode soft
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_none --mask-mode none
+
+# Alternative backbones (--model-name)
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_large   --model-name facebook/dinov2-large
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_reg     --model-name facebook/dinov2-with-registers-base
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_dinov3  --model-name facebook/dinov3-vitb16-pretrain-lvd1689m
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_uni     --model-name MahmoodLab/UNI
+uv run python -m src.phase3 --phase1-dir artifacts/phase1 --output-dir artifacts/phase3_h0mini  --model-name bioptimus/H0-mini
+
+# Aggregate diagnostics (PC1 confounds, cross-model PC1 agreement, cluster/slide NMI)
+uv run python src/phase3/diagnostics.py \
+  --phase1-dir artifacts/phase1 \
+  --runs \
+    dinov2:artifacts/phase3_hard dinov3:artifacts/phase3_dinov3 large:artifacts/phase3_large \
+    h0mini:artifacts/phase3_h0mini uni:artifacts/phase3_uni soft:artifacts/phase3_soft \
+    none:artifacts/phase3_none reg:artifacts/phase3_reg \
+  --base dinov2 \
+  --report-out artifacts/phase3_diagnostics_report.md
+
+# PC1 ordering strip used in the report
+uv run python src/phase3/make_figures.py pc1-strip \
+  --run-dir artifacts/phase3_hard --n 8 \
+  --out artifacts/phase3_hard/figures/pc1_ordering_figure.png
+```
+
+The `UNI` and `H0-mini` backbones are gated on HuggingFace and require an
+authenticated session (`huggingface-cli login`, or `notebook_login()` in the
+notebook). 
+
 ### Output Structure
 
 ```text
@@ -163,8 +206,8 @@ artifacts/phase3/
     <sample_id>.png          # masked, tight-cropped glomerulus (224×224)
   crops_index.csv
   features/
-    embeddings.npy           # (N, 768) L2-normalised DINOv2 CLS vectors
-    feature_index.csv        # row order → sample_id
+    embeddings.npy           # (N, 768) L2-normalised DINOv2 mask-pooled patch vectors
+    feature_index.csv        # row order -> sample_id
   reports/
     cluster_assignments.csv  # per-sample kmeans_label, hdbscan_label
     projection_2d.csv        # umap_x/y and/or tsne_x/y per sample

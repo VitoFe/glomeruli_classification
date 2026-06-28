@@ -14,22 +14,14 @@ _VALID_MASK_MODES = frozenset({"hard", "soft", "none"})
 class Phase3Config:
     phase1_dir: Path
     output_dir: Path = Path("artifacts/phase3")
-    # Must be a valid HF repo id. "dinov2_vits14" is the torch.hub name and is
-    # NOT loadable by AutoModel.from_pretrained — keep this consistent with the
-    # argparse default in pipeline.py.
     model_name: str = "facebook/dinov2-base"
     device: str = "auto"
     crop_size: int = 224
     crop_padding_ratio: float = 0.1
-    # How to handle the region outside the glomerulus mask when building crops:
-    #   "hard" — zero the background to pure black (original behaviour). Note:
-    #            a glomerulus-on-black field is out-of-distribution for a DINOv2
-    #            model trained on natural images and can make the CLS token key
-    #            on "blob silhouette on black", collapsing crops toward one mode.
+    #   "hard" — zero the background to pure black (original behaviour)
     #   "soft" — feather the mask edge and attenuate (not zero) the surround, so
-    #            there is no hard black cliff but the glomerulus still dominates.
-    #   "none" — no masking; keep surrounding tissue context inside the bbox.
-    # Run all three and compare — masking, not the encoder, may be the bottleneck.
+    #            there is no hard black cliff but the glomerulus still dominates
+    #   "none" — no masking; keep surrounding tissue context inside the bbox
     mask_mode: str = "hard"
     n_clusters: int = 6
     cluster_method: str = "both"
@@ -37,16 +29,15 @@ class Phase3Config:
     random_state: int = 42
     batch_size: int = 32
     dry_run: bool = False
-    # Feature extraction mode:
     #   "cls"     — CLS token only (original behaviour)
     #   "patches" — mean of spatial patch tokens (better texture sensitivity)
-    #   "both"    — CLS + mean patches concatenated (1536-dim before PCA)
+    #   "both"    — CLS + mean patches concatenated 
     feature_mode: str = "patches"
     # When pooling patch tokens, weight each patch by its foreground (non-black)
-    # fraction so the zeroed background does not dilute the embedding.
+    # fraction so the zeroed background does not dilute the embedding
     mask_aware_pool: bool = True
-    # PCA components applied to embeddings before clustering (0 = disabled).
-    # Reducing from 768-D to ~64 PCs dramatically improves KMeans quality.
+    # PCA components applied to embeddings before clustering (0 = disabled)
+    # Reducing from 768-D to ~64 PCs dramatically improves KMeans quality
     pca_components: int = 64
     # Whiten PCA output (unit-variance, decorrelated axes). Disabled by default:
     # combined with L2 re-normalisation it spreads samples near-uniformly over a
