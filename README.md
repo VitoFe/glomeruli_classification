@@ -93,7 +93,12 @@ Phase 2 does the following:
 ```bash
 uv run python -m src.phase2 \
   --phase1-dir artifacts/phase1 \
-  --output-dir artifacts/phase2
+  --output-dir artifacts/phase2 \
+  --model-size x \
+  --epochs 50 \
+  --batch 64 \
+  --device 0 \
+  --disable-mosaic
 ```
 
 ### Output Structure
@@ -108,8 +113,11 @@ artifacts/phase2/
   reports/
     phase2_metadata.csv
     phase2_summary.json
-  yolo_run/
-    train/
+
+**Note:** The raw Ultralytics training output (logs, plots, weights) is saved by
+ Ultralytics under `runs/segment/artifacts/phase2/yolo_run/train/` in the repository
+ root. The best and last checkpoints are copied to `artifacts/phase2/weights/` automatically.
+
 ```
 
 
