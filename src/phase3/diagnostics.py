@@ -22,7 +22,7 @@ def _subtract_slide_mean(emb: np.ndarray, slide_ids: np.ndarray) -> np.ndarray:
 
 
 def pc1_of(run_dir: Path) -> pd.Series:
-    """Load saved embeddings for a phase3 run and return PC1 indexed by sample_id.    """
+    """Load saved embeddings for a phase3 run and return PC1 indexed by sample_id."""
     emb_path = run_dir / "features" / "embeddings.npy"
     idx_path = run_dir / "features" / "feature_index.csv"
     if not emb_path.exists() or not idx_path.exists():
