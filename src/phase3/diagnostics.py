@@ -12,8 +12,17 @@ from sklearn.decomposition import PCA
 from sklearn.metrics import normalized_mutual_info_score as nmi
 
 
+def _subtract_slide_mean(emb: np.ndarray, slide_ids: np.ndarray) -> np.ndarray:
+    """Per-slide mean subtraction"""
+    out = emb.astype(np.float64, copy=True)
+    for slide in np.unique(slide_ids):
+        mask = slide_ids == slide
+        out[mask] -= out[mask].mean(axis=0)
+    return out
+
+
 def pc1_of(run_dir: Path) -> pd.Series:
-    """Load saved embeddings for a phase3 run and return PC1 indexed by sample_id."""
+    """Load saved embeddings for a phase3 run and return PC1 indexed by sample_id.    """
     emb_path = run_dir / "features" / "embeddings.npy"
     idx_path = run_dir / "features" / "feature_index.csv"
     if not emb_path.exists() or not idx_path.exists():
@@ -22,7 +31,9 @@ def pc1_of(run_dir: Path) -> pd.Series:
             f"(expected {emb_path} and {idx_path})"
         )
     emb = np.load(emb_path)
-    ids = pd.read_csv(idx_path)["sample_id"]
+    index = pd.read_csv(idx_path)
+    ids = index["sample_id"]
+    emb = _subtract_slide_mean(emb, index["slide_id"].to_numpy())
     pc1 = PCA(n_components=2, random_state=42).fit_transform(emb)[:, 0]
     return pd.Series(pc1, index=ids, name="pc1")
 

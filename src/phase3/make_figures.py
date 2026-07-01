@@ -25,8 +25,13 @@ def _load_font(size: int, bold: bool = False):
 
 
 def _pc1(run_dir: Path) -> pd.Series:
-    emb = np.load(run_dir / "features" / "embeddings.npy")
-    ids = pd.read_csv(run_dir / "features" / "feature_index.csv")["sample_id"]
+    emb = np.load(run_dir / "features" / "embeddings.npy").astype(np.float64)
+    index = pd.read_csv(run_dir / "features" / "feature_index.csv")
+    ids = index["sample_id"]
+    slide_ids = index["slide_id"].to_numpy()
+    for slide in np.unique(slide_ids):
+        mask = slide_ids == slide
+        emb[mask] -= emb[mask].mean(axis=0)
     pc1 = PCA(n_components=2, random_state=42).fit_transform(emb)[:, 0]
     return pd.Series(pc1, index=ids, name="pc1")
 
